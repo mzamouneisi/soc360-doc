@@ -7468,3 +7468,43 @@ remplacer le input text du commentaire du rejet par un textArea
 - Frontend `npm.cmd test` : 65 fichiers / **571 tests OK** (dont `dialog.test.tsx` : textarea
   multiligne vs champ simple ; `PublicQuote.test.tsx` : rejet avec option multiligne) ;
   `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 12:04:35 — Contrôles de saisie client/fournisseur/prospect + champs obligatoires
+
+**Tâche**
+```
+controle de saisie des champs adresse, email, telephone pour client, fournisseur, prospect
+
+si champ vide, on n'affiche pas le X rouge 
+
+----
+
+autre remarque générale : 
+si un champ est obligatoire, on met une Etoile rouge et entoure le champ de cadre rouge tant qu'il est vide. et bien sur, on ne peut pas enterigtrer une form si certains champs obligatoires ne sont pas remplis.
+```
+
+**Champs vides : plus de X rouge**
+- `FlagField` accepte désormais `valid: boolean | null` : `null` (champ vide) n'affiche ni ✓
+  ni X ; les valeurs invalides non vides affichent toujours le X rouge.
+- Clients / fournisseurs : email et téléphone vides → aucun flag ; saisis invalides → X.
+- Prospects : email, téléphone, pays, code postal, ville et rue vides → aucun flag ;
+  l'indicateur global de la carte Adresse n'affiche un X que si une valeur saisie est invalide,
+  et un ✓ seulement si toute l'adresse est renseignée et valide (plus de X sur une adresse
+  vide).
+
+**Champs obligatoires**
+- `Field` accepte `required` (étoile rouge `id.required`) et `invalid` (cadre rouge
+  `ring-red-500` autour du champ tant qu'il est vide).
+- Clients : société associée et nom obligatoires ; création/enregistrement désactivé tant
+  qu'ils sont vides.
+- Fournisseurs : société associée et nom obligatoires ; bouton désactivé tant qu'ils sont
+  vides.
+- Prospects : nom obligatoire ; bouton de création/enregistrement désactivé tant qu'il est
+  vide.
+- Les bordures rouges disparaissent dès que le champ est renseigné.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 65 fichiers / **574 tests OK** (mise à jour des tests de flags :
+  aucun X sur champ vide ; nouveaux tests : étoile obligatoire, cadre rouge, bouton désactivé
+  puis activé pour client/fournisseur/prospect) ; `lint` OK (avertissements pré-existants) ;
+  `build` OK.
