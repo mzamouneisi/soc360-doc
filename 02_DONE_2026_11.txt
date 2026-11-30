@@ -7120,3 +7120,351 @@ de meme pour le menu "toutes les societes"
 - Frontend `npm.cmd test` : 61 fichiers / **550 tests OK** (dont `SocAdmin.test.tsx` : flags site
   web + adresse, vérification ville/rue à l'ouverture) ; `lint` OK (avertissements pré-existants) ;
   `build` OK.
+
+### 2026-11-27 22:22:34 — Devis → facture : ouverture de la facture générée après « Continuer »
+
+**Tâche**
+```
+Devis & Factures
+
+je suis sur devis
+je click sur creer facture
+une popup s'ouvre avec coche (Basculer vers la facture générée) , je click sur "Continuer"
+alors la popup "Facture générée" se ferme, la form Devis se ferme et la form de la facture générée doit s'ouvrir en popup
+```
+
+**Correctif**
+- `Billing` : à la confirmation de la popup de résultat (case « Basculer vers la facture générée »
+  cochée), on ferme d'abord le formulaire courant (devis) puis on ouvre la facture générée dans une
+  popup, via un état `pendingOpen` traité dans un `useEffect` (séquence explicite : popup de
+  résultat fermée → devis fermé → facture ouverte).
+- Si la case est décochée, le comportement reste inchangé (on reste sur le devis).
+- Test frontend ajouté : après « Continuer », la popup « Facture générée » disparaît et la fiche de
+  la facture générée (`Facture - INV-1`) est affichée.
+
+**Tests exécutés**
+- Backend inchangé : **830 tests, 0 échec**.
+- Frontend `npm.cmd test` : 61 fichiers / **552 tests OK** (dont `Billing.test.tsx` 9) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-27 22:31:36 — Envoi par email : statut du document passé à « Envoyé »
+
+**Tâche**
+```
+lorsque j'envoie la facture par email, le statut de la facture bascule vers Envoyé
+```
+
+**Correctif**
+- Backend `BillingService.send` : un document au statut `DRAFT` passe en `SENT` lors de l'envoi
+  au client ; les statuts déjà avancés (`PAID`, `ACCEPTED`, `REJECTED`, `CANCELLED`) ne sont pas
+  rétrogradés.
+- Frontend `Billing` : après l'envoi, la fiche ouverte met à jour le sélecteur de statut avec
+  celui renvoyé par l'API (`setEditStatus(updated.status)`).
+- Tests : `BillingServiceTest` (DRAFT → SENT, PAID conservé) et `Billing.test.tsx` (le statut
+  passe à `SENT` après confirmation de l'envoi).
+
+**Tests exécutés**
+- Backend `mvn test` : **831 tests, 0 échec** (dont `BillingServiceTest` +1).
+- Frontend `npm.cmd test` : 61 fichiers / **553 tests OK** (dont `Billing.test.tsx` 10) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-28 00:03:55 — Devis & Factures : statut workflow, envoi, duplication, liens client
+
+**Tâche**
+```
+Devis & Factures
+
+le statut n'est plus une une liste modifiable : c'est une valeur qui change selon l'evolution du workflow : 
+au début brouillon
+apres envoie par mail réussi : Envoyé
+lorsque le client valide la facture en clickant sur un lien pour valider la facture : Validée
+lorsque le client paye la facture en clickant sur un lien pour payer la facture : Payée
+
+masquer le btn "Generer PDF", afin que le user n'envoit pas le pdf via son gmail
+
+lorsqu'on envoie par mail la facture de facon réussie : 
+- le statut devient : Envoyé
+- la facture devient figée , avec date envoie maj.
+- la popup se ferme
+
+lorsqu'on click sur "Dupliquer", on génére une nouvelle facture, copie de celle ci, avec un new numéro, et un btn pour voir la facture mère : 
+on ferme celle-ci et on ouvre la nouvelle
+```
+
+**Statut workflow (non modifiable)**
+- `BillingDocumentStatus` : ajout de `VALIDATED` (Brouillon → Envoyé → Validée → Payée).
+- Frontend : le statut n'est plus un `<Select>` modifiable (création : affichage « Brouillon » ;
+  fiche : libellé en lecture seule) ; `status` retiré du payload d'update.
+- Backend : `update` n'accepte plus de changement de statut ; seuls le workflow le fait évoluer.
+- `BillingService.send` : `DRAFT` → `SENT` à l'envoi (sans rétrograder un statut avancé).
+- Une facture envoyée devient **figée** (`frozen = true` si envoyée/validée/payée) ; champs désactivés
+  et bouton Enregistrer masqué côté IHM.
+
+**Liens publics de validation / paiement**
+- Migration `V226` : `billing_document.public_token` (unique) + `duplicated_from_id`.
+- Jeton généré à la création, à la duplication et (si absent) à l'envoi/aperçu d'envoi.
+- `PublicBillingController` (`/api/public/billing`, sans authentification) :
+  `GET /{token}`, `POST /{token}/validate` (Brouillon/Envoyé → Validée),
+  `POST /{token}/pay` (→ Payée, sauf annulée/déjà payée).
+- L'email envoyé au client contient les liens « Valider la facture » et « Payer la facture »
+  pointant vers `${app.frontend-url}/facture-publique/{token}?action=validate|pay`.
+- Frontend : page publique `/facture-publique/:token` (`PublicInvoice`) : résumé, statut, lignes,
+  boutons Valider / Payer ; API `publicBillingApi`.
+
+**Envoi par email**
+- Statut `SENT`, date d'envoi mise à jour, document figé ; la popup d'envoi se ferme (déjà en place).
+- Bouton « Générer PDF » **masqué** (tableau + fiche) pour éviter l'envoi manuel via Gmail ; le PDF
+  reste utilisé en interne pour l'aperçu/pièce jointe de l'email.
+
+**Duplication**
+- `duplicate` enregistre le document d'origine (`duplicatedFrom`) et génère un nouveau numéro
+  (statut Brouillon, jeton public propre).
+- Frontend : « Dupliquer » ferme la fiche courante et ouvre directement la copie (plus de popup de
+  bascule), avec un bouton « Voir la facture mère » (ou « Voir le devis d'origine »).
+
+**Tests exécutés**
+- Backend `mvn test` : **832 tests, 0 échec** (dont `BillingServiceTest` : envoi→SENT + jeton + lien
+  email, statut avancé conservé, transitions publiques validée/payée, duplication avec document
+  d'origine).
+- Frontend `npm.cmd test` : 62 fichiers / **556 tests OK** (dont `Billing.test.tsx` 10 et
+  `PublicInvoice.test.tsx` 3) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-28 00:20:45 — Devis/factures : gel après envoi, bouton Envoyer désactivé, duplication aller-retour
+
+**Tâche**
+```
+lorsqu’on envoie un devis, le statut devient envoyé, on historise la date d’envoie et le devis devient figé : on ne peut plus le modifier.
+le btn "Envoyer" sera désactivé.
+on fera de meme pour la facture.
+
+lorsqu’on le duplique, on ferme ce devis et on bascule vers le nouveau (avec un new numero) et qui est une copie du devis dupliqué.
+
+le nouveau devis dupliqué aura un btn pour basculer vers le devis origine et inversement.
+on fera de meme pour la facture.
+```
+
+**Envoi : statut, historique, gel, bouton désactivé**
+- Backend `BillingService` : après envoi, le document (devis **ou** facture) est considéré figé
+  (`sentToClientAt` renseigné → `frozen = true` dans le DTO) ; `update` refuse désormais tout
+  document figé (envoyé/validé/facturé), plus seulement les devis.
+- La date d'envoi est historisée (`sentToClientAt` + `BillingSendHistory`).
+- Frontend : le bouton « Envoyer » de la fiche et de la ligne du tableau est désactivé dès que le
+  document est figé ; les champs sont désactivés et le bouton Enregistrer masqué.
+
+**Duplication : fermeture + bascule + lien aller-retour**
+- « Dupliquer » ferme la fiche courante et ouvre directement la copie (nouveau numéro, Brouillon).
+- La copie expose un bouton « Voir la facture mère » / « Voir le devis d'origine »
+  (`duplicatedFromId`), et le document d'origine expose un bouton inverse « Voir la facture
+  dupliquée » / « Voir la copie » (`duplicatedToId`, dernier duplicata).
+- Repository : `findFirstByDuplicatedFromIdOrderByIssueDateDescIdDesc`.
+
+**Tests exécutés**
+- Backend `mvn test` : **834 tests, 0 échec** (dont `BillingServiceTest` : envoi d'un devis →
+  SENT + frozen, update refusé sur document envoyé, lien inverse vers le dernier duplicata).
+- Frontend `npm.cmd test` : 62 fichiers / **556 tests OK** (dont `Billing.test.tsx` : bouton
+  Envoyer désactivé après envoi, duplication avec navigation vers l'origine et retour) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-28 00:29:40 — Devis : lien public + code d'accès, validation / rejet client
+
+**Tâche**
+```
+lorsqu’on envoie un devis au client, on envoie dans le texte du mail un lien et un code d’acces pour que le client valide ou pas le devis : 
+
+le click sur le lien arrive dans une page de l’application (acces avec le code envoyé) : 
+
+rappel du devis
+
+2 btns : Valider , Rejeter.
+
+Chaque click va changer le statut du devis.
+
+Si le devis est validé, le btn “Générer Facture” apparaitra.
+```
+
+**Backend**
+- Migration `V227__billing_quote_public_access_code.sql` : colonne `public_access_code` sur
+  `billing_document` (Flyway uniquement).
+- Code d'accès à 8 caractères (alphabet sans ambiguïté) généré pour chaque devis
+  (`ensurePublicToken`) à la création, duplication, prévisualisation et envoi.
+- Email devis : lien vers `/devis-public/{token}` + « Code d'accès : XXXX » ; la facture conserve
+  `/facture-publique/{token}` (sans code).
+- Endpoints publics : `POST /api/public/billing/{token}/access` (vérifie le code et renvoie le
+  récapitulatif), `/validate`, `/reject` ; `GET` accepte `?code=`. Un devis sans code ou avec un
+  code erroné est refusé (401). Le rejet et la validation changent le statut du devis
+  (`REJECTED` / `VALIDATED`) et positionnent `validated`.
+- Le paiement est refusé sur un devis.
+- Isolation inchangée : endpoints publics par jeton uniquement, pas d'accès multi-société.
+
+**Frontend**
+- Nouvelle page publique `/devis-public/:token` (`PublicQuote`) : formulaire code d'accès puis
+  récapitulatif (lignes, remise, HT, TVA, TTC), boutons **Valider** / **Rejeter**.
+- Après validation : message « Devis validé : votre conseiller peut maintenant générer la
+  facture. » ; après rejet : « Devis rejeté. ».
+- Vue interne `Billing` : bouton « Valider le devis » masqué quand le devis est rejeté et bouton
+  de conversion renommé « Générer la facture » (visible dès que le devis est validé).
+
+**Tests exécutés**
+- Backend `mvn test` : **836 tests, 0 échec** (dont `BillingServiceTest` : code généré + email
+  avec lien/code, accès devis sans/mauvais code refusé, validation puis rejet, paiement de devis
+  interdit).
+- Frontend `npm.cmd test` : 63 fichiers / **560 tests OK** (dont `PublicQuote.test.tsx` : code
+  requis, code invalide, récapitulatif + validation, rejet) ; `lint` OK (avertissements
+  pré-existants) ; `build` OK.
+
+### 2026-11-28 00:40:36 — Factures : lien public + code d'accès, validation/rejet avec commentaire obligatoire
+
+**Tâche**
+```
+lorsqu’on envoie une facture au client, on envoie dans le texte du mail un lien et un code d’acces pour que le client valide ou pas la facture : 
+
+le click sur le lien arrive dans une page de l’application (acces avec le code envoyé) : 
+
+rappel de la facture
+
+2 btns : Valider , Rejeter (avec commentaire obligatoire). 
+
+Chaque click va changer le statut de la facture.
+
+
+Remarque : tous les rejets (pour facture ou devis), le client doit mettre un commentaire qui va etre enregistré dans l'objet en question (devis ou facture).
+```
+
+**Backend**
+- Migration `V228__billing_rejection_comment.sql` : colonnes `rejection_comment` et
+  `rejected_at` sur `billing_document`.
+- Le code d'accès est désormais généré pour **tous** les documents (devis et factures) et
+  envoyé dans l'email avec le lien public (`/devis-public/{token}` ou
+  `/facture-publique/{token}`). L'accès public exige le code pour les deux types (401 sinon).
+- Rejet public : endpoint `/reject` avec `code` + `comment` ; commentaire obligatoire (sinon
+  400), enregistré dans le document (`rejectionComment`, `rejectedAt`) et statut `REJECTED`.
+- Validation publique : devis → `validated=true` + `VALIDATED` ; facture → `VALIDATED` ; le
+  commentaire de rejet précédent est effacé.
+- Paiement public : facture uniquement, et seulement après validation (`VALIDATED` → `PAID`).
+- DTO internes et publics exposent le motif de rejet ; isolation multi-société inchangée
+  (accès public par jeton/code).
+
+**Frontend**
+- Composant partagé `PublicBillingDocument` utilisé par `PublicInvoice` et `PublicQuote` :
+  formulaire code d'accès → récapitulatif → **Valider** / **Rejeter** (+ **Payer** pour une
+  facture validée).
+- Rejet : `dialog.prompt` de commentaire obligatoire ; commentaire envoyé et affiché sur la
+  page publique (« Motif : … »).
+- Vue interne `Billing` : bloc « Motif du rejet » affiché quand le document est rejeté.
+
+**Tests exécutés**
+- Backend `mvn test` : **837 tests, 0 échec** (dont `BillingServiceTest` : accès facture par
+  code, validation puis paiement, rejet devis/facture avec commentaire obligatoire et motif
+  enregistré).
+- Frontend `npm.cmd test` : 63 fichiers / **562 tests OK** (dont `PublicInvoice.test.tsx`
+  réécrit : code requis, récapitulatif, validation, paiement après validation, rejet avec
+  commentaire ; `PublicQuote.test.tsx` : rejet avec commentaire) ; `lint` OK (avertissements
+  pré-existants) ; `build` OK.
+
+### 2026-11-28 01:01:16 — Devis/facture : rejet puis validation possible, rejet impossible après validation
+
+**Tâche**
+```
+si le client rejette un devis ou facture, il peut valider.
+
+mais l’inverse est faux : s’il valide, le btn “Rejeter” n’apparait plus.
+```
+
+**Implémentation**
+- Frontend `PublicBillingDocument` : le bouton **Rejeter** n'est plus affiché quand le document
+  est `VALIDATED` (ainsi que `PAID`/`CANCELLED`) ; après un rejet, le bouton **Valider** reste
+  disponible.
+- Backend `BillingService.rejectPublic` : le rejet d'un document déjà `VALIDATED` est refusé
+  (400) ; la validation reste possible après un rejet et efface le motif de rejet précédent.
+- Bouton interne « Générer facture » (devis `VALIDATED`) inchangé.
+
+**Tests exécutés**
+- Backend `mvn test` : **837 tests, 0 échec** (rejet → validation OK, motif effacé, puis rejet
+  refusé après validation).
+- Frontend `npm.cmd test` : 63 fichiers / **562 tests OK** (bouton Rejeter absent après
+  validation, bouton Valider présent après rejet) ; `lint` OK (avertissements pré-existants) ;
+  `build` OK.
+
+### 2026-11-28 01:10:08 — Devis/facture : historique complet du workflow dans l'objet
+
+**Tâche**
+```
+tout le workflow du devis ou facture doit etre historisé dans l’objet en question (devis ou facture).
+```
+
+**Backend**
+- Migration `V229__billing_document_history.sql` : table `billing_document_history`
+  (`billing_document_id`, `event`, `status_before`, `status_after`, `comment`, `actor`,
+  horodatages) avec index et suppression en cascade.
+- Entité `BillingDocumentHistory` + collection `history` (ordonnée par date) dans
+  `BillingDocument` : l'historique est porté par le devis/facture.
+- Événements enregistrés : `CREATED`, `UPDATED`, `SENT`, `VALIDATED`, `REJECTED` (avec motif),
+  `PAID`, `DUPLICATED` (sur l'origine) / `CREATED` avec « Dupliqué depuis… » (sur la copie),
+  `INVOICED` (sur le devis facturé, y compris factures mensuelles).
+- Auteur : utilisateur interne ou `CLIENT` pour les actions publiques.
+- `BillingDocumentDto` expose `history` (id, event, statuts avant/après, commentaire, acteur,
+  date).
+
+**Frontend**
+- Vue interne `Billing` : bloc « Historique du document » (date, événement, acteur,
+  commentaire) en plus de l'historique des envois existant.
+- Types `BillingDocumentHistoryDto` ajoutés (`api/types.ts`).
+
+**Tests exécutés**
+- Backend `mvn test` : **837 tests, 0 échec** (création → `CREATED`, envoi → `SENT`,
+  duplication → `CREATED`/`DUPLICATED`, rejet → `REJECTED` avec motif et acteur `CLIENT`,
+  validation → `VALIDATED`).
+- Frontend `npm.cmd test` : 63 fichiers / **563 tests OK** (dont affichage de l'historique) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
+- Stabilisation de tests d'indisponibilité dépendants de la date du jour (dates futures
+  calculées, sans impact sur le code applicatif).
+
+### 2026-11-30 11:35:05 — Devis/factures : statut coloré dans la liste
+
+**Tâche**
+```
+devis factures
+
+afficher le statut dans la liste 
+
+si validé : couleur verte claire 
+si payée : couleur verte foncée foncée un peu
+si rejetée : couleur rouge claire 
+```
+
+**Implémentation**
+- Colonne **Statut** ajoutée à la liste des devis/factures (`Billing.row.<id>.status`), avec
+  libellé français et badge coloré.
+- Nouvelle règle `billingStatusBadgeClass` (`src/lib/billingStatus.ts`) :
+  - `VALIDATED` → vert clair (`bg-green-100 text-green-800`) ;
+  - `PAID` → vert foncé (`bg-green-600 text-white`) ;
+  - `REJECTED` → rouge clair (`bg-red-100 text-red-800`) ;
+  - autres statuts → badges existants (gris, bleu, émeraude).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 64 fichiers / **569 tests OK** (dont `billingStatus.test.ts` :
+  couleurs validé/payé/rejeté et libellés ; `Billing.test.tsx` : statut affiché et classes
+  correctes dans la liste) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 11:39:07 — Page publique devis/facture : commentaire de rejet en textarea
+
+**Tâche**
+```
+la page du lien devis-public ou facture-public 
+
+remplacer le input text du commentaire du rejet par un textArea
+```
+
+**Implémentation**
+- Dialogue générique (`src/components/dialog.tsx`) : nouvelle option `multiline` pour les
+  prompts ; elle affiche une `<textarea id="dialog-textarea">` (redimensionnable, 4 lignes) au
+  lieu de l'`<input id="dialog-input">`.
+- En mode multiligne, `Entrée` insère un retour à la ligne ; `Ctrl+Entrée` / `Cmd+Entrée`
+  valide (Escape/Annuler inchangés).
+- Page publique devis/facture (`PublicBillingDocument`) : le motif de rejet est saisi dans
+  cette zone de texte (`multiline: true`), toujours obligatoire.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 65 fichiers / **571 tests OK** (dont `dialog.test.tsx` : textarea
+  multiligne vs champ simple ; `PublicQuote.test.tsx` : rejet avec option multiligne) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
