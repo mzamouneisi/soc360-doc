@@ -7508,3 +7508,416 @@ si un champ est obligatoire, on met une Etoile rouge et entoure le champ de cadr
   aucun X sur champ vide ; nouveaux tests : étoile obligatoire, cadre rouge, bouton désactivé
   puis activé pour client/fournisseur/prospect) ; `lint` OK (avertissements pré-existants) ;
   `build` OK.
+
+### 2026-11-30 12:49:02 — Paramétrage des notifications : exécution, variables, contexte, étanchéité resp/manager
+
+**Tâche**
+```
+parametrage de notification :
+
+En tant que manager ou responsable société je configure une notification et je clique sur exécuter maintenant
+Le message de confirmation de l’exécution est le suivant : Configuration enregistrée.
+Comportement attendu : un message dédié à l’exécution de la notification
+
+---
+
+probleme de traduction dans la phrase : Variables disponible : ....
+
+---
+
+est ce que le contexte metier est affiché dans la notification ?
+
+----
+
+Problème d'étanchéité entre les notification du responsable ESN et les notification du manager
+Je configure une notification en tant que responsable de société
+Je me connecte en tant manager et consulte la liste des paramétrages de notification alors je constate que le paramétrage de notification de la notification réalisé par le responsable de société apparait dans ma liste et j’ai la main de la gérer
+Comportement attendu : le resp_soc peut voir et gerer ceux de ses collabos. mais le manager ne peut pas voir ceux du resp_soc.
+```
+
+**Message dédié à l'exécution**
+- Frontend : « Exécuter maintenant » affiche désormais `NotificationSettings.runSuccess`
+  (« Notification exécutée ») au lieu de « Configuration enregistrée ».
+
+**Phrase des variables**
+- Libellé séparé de la liste des variables : `NotificationSettings.variables` = « Variables
+  disponibles » + `NotificationSettings.variablesList` (placeholders en police monospace).
+- Migration `V230__i18n_notification_run_context_variables.sql` : libellé corrigé en fr/en/ar,
+  nouvelle clé de liste, nouveau message d'exécution.
+
+**Contexte métier**
+- Le contexte est maintenant affiché de façon lisible (et traduite) dans la liste des
+  configurations, dans le sélecteur du formulaire et dans l'historique des exécutions
+  (`NotificationContext.CRA/INVOICE/ORDER/DOCUMENT/VALIDATION/OTHER`).
+
+**Étanchéité resp_soc / manager**
+- Backend `NotificationEngineService` : filtre de visibilité appliqué à la liste **et** à
+  l'accès unitaire (consultation, modification, exécution, historique, suppression) :
+  - ADMIN et RESPONSIBLE_SOC : toutes les configurations de la société ;
+  - MANAGER : les configurations de la société **sauf** celles créées par un
+    RESPONSIBLE_SOC ; il ne peut donc plus voir ni gérer celles du resp_soc ;
+  - configurations sans créateur connu : visibles (compatibilité).
+- Aucune modification du schéma d'isolation multi-société existant (`effectiveSocId` /
+  `requireSocAccess` conservés).
+
+**Tests exécutés**
+- Backend `mvn test` : **840 tests, 0 échec** (dont `NotificationEngineServiceTest` :
+  liste manager sans les configurations du resp_soc, accès unitaire refusé, resp_soc peut
+  accéder à une configuration d'un manager).
+- Frontend `npm.cmd test` : 65 fichiers / **575 tests OK** (dont message dédié après
+  « Exécuter maintenant ») ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 14:19:36 — Paramétrage notifications : email du collaborateur au survol (sélection manuelle)
+
+**Tâche**
+```
+parametrage de notification :
+
+selection manuelle :
+
+mouse hover on user : display his email 
+```
+
+**Implémentation**
+- Dans le cadre « sélection manuelle » des destinataires, chaque ligne collaborateur est un
+  groupe de survol : l'email est affiché à droite du nom au survol
+  (`NotificationSettings.recipients.option.<id>.email`) et repris dans l'attribut `title`
+  (bulle native) de la ligne.
+- Aucun changement de comportement de sélection (checkbox) ni de la liste des destinataires.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 65 fichiers / **576 tests OK** (dont email présent au survol de
+  la sélection manuelle) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 14:32:41 — Notifications : objet du mail « [Contexte métier] Objet »
+
+**Tâche**
+```
+parametrage de notification :
+
+la structure de l'objet du mail : 
+
+[<Context métier>] <Objet>
+```
+
+**Implémentation**
+- Backend `NotificationEngineService` : pour les emails issus d'une **configuration de
+  notification**, l'objet envoyé devient `[<Contexte métier>] <Objet>` (l'objet reste rendu
+  avec les variables par destinataire).
+- Libellés de contexte : `CRA`, `Facture`, `Commande`, `Document`, `Validation`, `Autre`
+  (fallback `Autre`).
+- Les notifications métier ponctuelles (`dispatch`, sans configuration) conservent leur objet
+  inchangé ; les titres des notifications in-app ne sont pas modifiés.
+
+**Tests exécutés**
+- Backend `mvn test` : **841 tests, 0 échec** (nouveau test : configuration INVOICE →
+  email `[Facture] Rappel facture`).
+
+### 2026-11-30 14:43:49 — Notifications : propriétaire pour le resp_soc + message en texte riche
+
+**Tâche**
+```
+parametrage de notification :
+
+si user connected est un resp_soc, alors afficher dans la liste des notifications, le proriétaire de la notification.
+---
+
+le textArea du message doit etre riche : 
+ajouter une palette de minimum btns pour style du texte : Title, Bold, Underline, Font, Font Size, Color, ...
+```
+
+**Propriétaire de la notification**
+- Backend : `createdBy` ajouté à `NotificationDtos.ConfigDto` et renseigné dans `toConfigDto`.
+- Frontend : colonne « Propriétaire » (`NotificationSettings.row.<id>.owner`) affichée uniquement
+  lorsque l'utilisateur connecté est RESPONSIBLE_SOC.
+- Migration `V231__i18n_notification_owner_rich_text.sql` : libellés fr/en/ar.
+
+**Message en texte riche**
+- Nouveau composant `RichTextField` (contentEditable) avec barre d'outils :
+  Titre (H2), Gras, Italique, Souligné, Liste à puces, Police (Arial/Georgia/Courier),
+  Taille (petit/normal/grand/très grand), Couleur.
+- La sélection est conservée lors de l'utilisation des contrôles ; la valeur échangée est du
+  HTML, nettoyé avant enregistrement par `sanitizeHtml` (balises/attributs/styles autorisés,
+  scripts/`on*`/`javascript:`/`url()` supprimés).
+- Le message est affiché en HTML nettoyé dans la messagerie interne ; les messages simples
+  restent en texte pré-formaté.
+- Remplacement du textarea du formulaire par cet éditeur ; tests adaptés.
+
+**Tests exécutés**
+- Backend `mvn test` : **841 tests, 0 échec** (DTO expose le propriétaire).
+- Frontend `npm.cmd test` : 66 fichiers / **582 tests OK** (dont `sanitizeHtml.test.ts` et
+  palette de mise en forme, propriétaire visible pour le resp_soc) ; `lint` OK (avertissements
+  pré-existants) ; `build` OK.
+
+### 2026-11-30 14:46:54 — Éditeur de texte riche pour tous les mails et notifications
+
+**Tâche**
+```
+faite en sorte que tous les textArea pour les mails et notifications soient riche :
+ajouter une palette de minimum btns pour style du texte : Title, Bold, Underline, Font, Font Size, Color, ...
+```
+
+**Implémentation**
+- Composant `RichTextField` réutilisé pour :
+  - le **message des configurations de notification** (déjà fait) ;
+  - le **corps des templates d'emails** (Paramètres → Templates d'emails) ;
+  - le **corps des messages internes** (Messagerie).
+- Barre d'outils identique partout : Titre, Gras, Italique, Souligné, Liste à puces, Police,
+  Taille, Couleur.
+- Nettoyage HTML (`sanitizeHtml`) à l'enregistrement : balises de mise en forme conservées,
+  liens conservés uniquement avec des schémas sûrs (`http(s)`, `mailto:`, `tel:`, relatif,
+  `{{variable}}`), scripts/`on*`/`javascript:`/`url()` supprimés.
+- Affichage : templates d'emails et messages internes rendus en HTML nettoyé (les messages
+  simples restent en texte pré-formaté).
+- Aucun changement de schéma supplémentaire (V231 déjà en place pour les libellés).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 66 fichiers / **583 tests OK** (dont conservation des liens sûrs
+  et suppression des liens `javascript:` dans `sanitizeHtml.test.ts`) ; `lint` OK
+  (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 16:00:54 — RichTextArea : bouton Titre et style de titre
+
+**Tâche**
+```
+pour le btn Title dans RichTextArea 
+
+nom en fr : Titre , en : Title , ....
+
+lorsqu'on selectionne un texte et on click sur Titre, on doit lui appliquer un style comme :
+
+.title {
+    font-size: 24px;
+    font-weight: bold;
+    color: #333;
+    margin-bottom: 16px;
+}
+```
+
+**Implémentation**
+- Libellés du bouton : fr « Titre », en « Title » (ar « عنوان ») via
+  `V234__i18n_notification_title_style.sql`.
+- Clic sur Titre avec une sélection : le bloc sélectionné (paragraphe, div, titre,
+  item de liste) reçoit le style `font-size: 24px`, `font-weight: bold`, `color: #333`,
+  `margin-bottom: 16px` ; si la sélection n'est pas dans un bloc, un conteneur stylé
+  est inséré autour de la sélection.
+- `margin-bottom` ajouté aux styles autorisés du nettoyeur HTML pour conserver le style
+  dans les emails/notifications.
+- Correctif centralisé dans `RichTextArea` : il s'applique à la configuration de
+  notification, aux templates d'emails et aux messages internes.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 67 fichiers / **587 tests OK** (nouveau test : style Titre
+  appliqué au bloc sélectionné) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+- Backend `mvn test` : **841 tests, 0 échec** (migration Flyway valide).
+
+### 2026-11-30 16:05:30 — Champs obligatoires : une seule étoile rouge, sans cadre rouge
+
+**Tâche**
+```
+pour les champs obligatoires :
+
+Une seul étoile de couleur rouge suffit pour indiquer qu’un champ est obligatoire
+Enlever la première étoile garder que celle en rouge et enlever le cadre rouge
+```
+
+**Implémentation**
+- Suppression de l'étoile déjà présente dans les libellés « Nom du client » et
+  « Nom du fournisseur » (migration `V235__i18n_single_required_star.sql` + fallback
+  `messages.generated.ts`).
+- Le composant `Field` n'affiche plus de cadre rouge autour du champ (`invalid` retiré) ;
+  seule l'étoile rouge du libellé (`id.required`) marque l'obligation.
+- Les boutons de création/enregistrement restent désactivés tant que les champs obligatoires
+  sont vides.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 67 fichiers / **587 tests OK** (client/fournisseur/prospect :
+  une seule étoile, plus de `ring-red-500`, bouton toujours bloqué si vide puis activé) ;
+  `lint` OK (avertissements pré-existants) ; `build` OK.
+- Backend `mvn test` : **841 tests, 0 échec** (migration Flyway valide).
+
+### 2026-11-30 16:15:24 — Prospects : bouton unique « Convertir » avec menu client/fournisseur
+
+**Tâche**
+```
+gestion des prospects :
+
+proposer  les icones pour convertir en client et en fournisseur afin d'etre assez représentatifs de la fonctionnalité 
+
+on peut avoir un seul icone "Convertir" : en clickant dessus, ca affiche une popup juste en dessous contenant un card avec un titre "Convertir en : " , 2 btns radios : . Client, . Fournisseur 
+```
+
+**Implémentation**
+- Nouvelle icône `convert` (flèches croisées) dans `icons.tsx`.
+- Les deux icônes séparées (client / fournisseur) sont remplacées par un seul bouton
+  **Convertir** (`Prospects.row.<id>.convert`).
+- Clic : ouverture d'une **card juste en dessous** (`...convertMenu`) avec le titre
+  « Convertir en : » (`Prospects.convertTo`) et deux boutons radio :
+  Client (`...convert.client`) et Fournisseur (`...convert.supplier`).
+- Sélection d'un radio → fermeture du menu puis conversion via le flux existant
+  (confirmation « Convertir ce prospect en … ? Il sera archivé. »).
+- Fermeture du menu au clic extérieur ; clics dans la card neutralisés (pas d'ouverture de
+  la fiche).
+- Traductions fr/en/ar via `V236__i18n_prospects_convert_menu.sql`.
+- `Card` accepte désormais une prop `onClick` (utilisée pour le popup).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 67 fichiers / **588 tests OK** (nouveau test : ouverture du menu
+  Convertir, radios client/fournisseur, conversion client puis fermeture) ; `lint` OK
+  (avertissements pré-existants) ; `build` OK.
+- Backend `mvn test` : **841 tests, 0 échec** (migration Flyway valide).
+
+### 2026-11-30 16:22:55 — Devis/factures : quantité/prix validés et nombres formatés partout
+
+**Tâche**
+```
+devis facture :
+
+la Qte >0 , prix >= 0
+
+formattage des nombres avec separateur de millier et decimales selon le pays ou la langue
+
+ca devrait etre appliqué partout dans l'application
+```
+
+**Validation quantité / prix**
+- Backend `BillingService.applyLines` : quantité > 0 obligatoire, prix unitaire ≥ 0, montant de
+  ligne recalculé (`quantité × prix unitaire`, le montant fourni est ignoré).
+- Frontend `Billing` : blocage à la création et à la modification (création + fiche) avec message
+  « La quantité doit être supérieure à 0 et le prix unitaire positif ou nul. » ; champs
+  `min`/`step` (qté 0.01, prix 0).
+
+**Formattage des nombres**
+- Suppression des `toFixed(2)` et des nombres bruts dans les devis/factures : montants de ligne,
+  totaux HT/TTC et colonnes HT/TTC de la liste utilisent `formatMoney` (séparateur de milliers
+  et décimales selon `fr-FR` / `en-US` / `ar`, via la locale i18n).
+- Page publique devis/facture : remplacement du `Intl.NumberFormat('fr-FR')` local par
+  `formatMoney` partagé.
+- PDF : montants avec séparateur de milliers et 2 décimales (`NumberFormat` locale FR).
+
+**Tests exécutés**
+- Backend `mvn test` : **843 tests, 0 échec** (quantité nulle et prix négatif refusés).
+- Frontend `npm.cmd test` : 67 fichiers / **590 tests OK** (validation quantité/prix, montants
+  de la liste formatés) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 16:35:59 — Devis/factures : contrôles ✓/X sur quantité et prix
+
+**Tâche**
+```
+devis factures :
+
+ajouter les controles à la saisie en affichant à droite du label un X rouge si non valide et un _/ vert si valide : 
+
+Qte > 0
+prix >= 0
+```
+
+**Implémentation**
+- Nouveau composant `ValidationFlag` (`FlagField.tsx`) : ✓ vert si valide, X rouge si invalide,
+  aucun flag si le champ est vide (`null`). `FlagField` l'utilise en interne.
+- Formulaire de création et fiche (édition) des devis/factures : flag à droite de chaque
+  champ de ligne
+  - Quantité (`Billing.form/view.line.<n>.qty.valid|invalid`) : ✓ si > 0, X sinon ;
+  - Prix unitaire (`...price.valid|invalid`) : ✓ si ≥ 0, X sinon ;
+  - Champ vidé → aucun flag.
+- Règles identiques à la validation serveur (quantité > 0, prix ≥ 0) ; la soumission reste
+  bloquée si une ligne saisie est invalide.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 67 fichiers / **593 tests OK** (contrôles ✓/X en création et en
+  fiche, champ vide sans flag ; étoile unique `Field` incluse) ; `lint` OK (avertissements
+  pré-existants) ; `build` OK.
+
+### 2026-11-30 16:42:03 — Devis/factures : flags à droite des libellés + défauts Qté=1 / Prix=0
+
+**Ajustements (suite à revue)**
+- Les flags ✓/X sont affichés **à droite des libellés** de colonne « Qté » et « Prix HT »,
+  plus à droite des inputs. Flag agrégé : ✓ si toutes les lignes renseignées sont valides,
+  X si au moins une est invalide, aucun flag si toutes sont vides.
+- Valeurs par défaut d'une ligne (création et ajout de ligne) : **Qté = 1**, **Prix = 0**
+  (également côté backend si quantité/prix absents).
+- Les mappings d'enregistrement n'écrasent plus une quantité à 0 par 1 : la validation bloque
+  d'abord les lignes invalides.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 67 fichiers / **594 tests OK** (flags sur les libellés en création
+  et fiche ; défauts Qté=1/Prix=0 pour la première ligne et les lignes ajoutées) ; `lint` OK ;
+  `build` OK.
+- Backend `mvn test` : **844 tests, 0 échec** (valeurs par défaut quantité=1/prix=0).
+
+### 2026-11-30 18:12:21 — PositifInput / StrictPositifInput : signes interdits et champs devis/facture
+
+**Tâche**
+```
+si ce n'est pas encore fait, faire deux composants :
+1) PositifInput : c'est un input de type number >=0
+interdire les signes "+", "-"
+
+1) StrictPositifInput : c'est un input de type number >0
+interdire les signes "+", "-"
+
+-----------
+
+dans la form devis facture :
+
+les champs PositifInput sont : TVA, Remise, Qté 
+les champs StrictPositifInput : Prix HT
+```
+
+**Composants**
+- `PositifInput` : type number, valeur ≥ 0, signes `+`/`-` interdits (frappe bloquée,
+  collage nettoyé), vide → 0 à la sortie du champ.
+- `StrictPositifInput` : type number, valeur > 0, signes interdits, vide non validé.
+- Marqueurs DOM : `data-input="positif"` et `data-input="strict-positif"`.
+- Utilisé dans : TVA (devis/facture et paramètres société), Remise, Qté (PositifInput),
+  Prix HT (StrictPositifInput), Prix des activités (PositifInput).
+
+**Règles alignées**
+- Backend devis/factures : quantité ≥ 0, prix unitaire > 0 (messages adaptés) ; le montant de
+  ligne reste recalculé.
+- Validation frontend alignée ; défaut Qté=1 / Prix=0 conservé (le prix 0 est donc signalé
+  comme invalide tant qu'aucun prix > 0 n'est saisi).
+
+**Tests exécutés**
+- Backend `mvn test` : **846 tests, 0 échec** (quantité négative refusée, quantité 0 acceptée,
+  prix 0/absent refusé).
+- Frontend `npm.cmd test` : 69 fichiers / **604 tests OK** (composants, signes interdits,
+  champs TVA/Remise/Qté/Prix, activité) ; `lint` OK (avertissements pré-existants) ; `build` OK.
+
+### 2026-11-30 18:42:06 — Champs numériques : PositifInput / StrictPositifInput dans toute l'application
+
+**Tâche**
+```
+dans toute l'application, il y a des champs Input qui devraient etre PositifInput ou StrictPositifInput
+
+je viens de voir la form Projet : le input TJM : il doit etre StrictPositifInput
+
+je suis entrain le reste des form 
+....
+```
+Compléments de l'utilisateur : Prix activité → PositifInput ; TJM projet → **PositifInput** ;
+Salaire collaborateur → PositifInput.
+
+**Conversions réalisées (Input number → composants)**
+- **PositifInput** (≥ 0, signes interdits, vide → 0) :
+  - Devis/facture : TVA, Remise, Qté ; Prix HT reste **StrictPositifInput** (> 0).
+  - Activité : Prix.
+  - Projet : TJM.
+  - Collaborateur : Salaire / TJM interne.
+  - Fiche de paie : salaire brut, salaire net, coût employeur, charges/impôts.
+  - Note de frais : montant HT, montant TTC.
+  - Paramètres paiement : prix mensuel.
+  - Congés : report maximum, échéance du report (mois), solde négatif maximum.
+- **StrictPositifInput** (> 0, signes interdits) :
+  - Prix HT devis/facture.
+  - Congés : quantité acquise, mois/jour de référence, mois d'expiration.
+  - Types d'indisponibilité : durée.
+- Les champs de configuration purement techniques (largeurs de boutons, nombre de lignes
+  de logs) restent des Input simples.
+- Alignement à droite conservé pour tous les nombres ; libellés/champs de formulaire inchangés.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **604 tests OK** (dont test Congés adapté : les signes
+  sont nettoyés, la valeur 0 reste refusée) ; `lint` OK (avertissements pré-existants) ;
+  `build` OK.
+- Backend inchangé sur cette tâche (dernier `mvn test` : 850 tests, 0 échec).
