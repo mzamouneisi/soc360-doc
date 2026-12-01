@@ -1,0 +1,296 @@
+# Archives des tâches — décembre 2026
+
+### 2026-12-01 11:38:18 — Devis/factures : envoi, PDF public, notifications client et remise montant
+
+**Tâche**
+```
+En tant que responsable société je prépare un devis je l’enregistre 
+puis je le consulte et je le modifie sans enregistrer 
+dans la pop up de modification j’ai la main d’envoyer le devis au client 
+En cliquant sur envoyer, je constate que le pdf du devis n’as pas pris en compte mes modification (puisque je n’ai pas enregistré)
+
+c’est une confusion donc soit on interdit l’envoie si dans la pop up il y a eu une modification et pas d’enregistrement, soit en cliquant sur envoyé en lance un enregistrement implicite qui nous permettra de voir le bon PDF .
+
+je propose qu'on enregistre les modifications avant d'afficher le mail à envoyer.
+
+------------------
+
+En tant que responsable de société je n’ai pas la main de personnaliser l’email d’un devis au moment de la visualisation avant l’envoi 
+on doit pouvoir modifier le message à envoyer afin de rajouter d'autres messages perso.
+
+---------------------
+
+En consultant un mail de devis reçu je constate que le pdf que j’ai visualisé n’est pas joint au mail reçu 
+le client qui recoit le mail du devis / facture à valider / refuser, doit avoir un lien du fichier pdf dans la page web de validation.
+
+-------------------------
+
+A la suite de la validation ou rejet de la facture , le responsable n’est pas du tout avisé (pas de mail, pas de notification) 
+il faut donc envoyer un mail au client comme quoi il a validé ou refusé le devis / facture.
+-------------------------
+
+Pour la remise je pense qu’on avais convenu de garder les deux systèmes (pourcentage et valeur saisie) 
+donc il faut 2 radios btns pour choisir la façon de la remise.
+```
+
+**Enregistrement implicite avant l'envoi**
+- Frontend : au clic sur « Envoyer » depuis la fiche, les modifications courantes (mission,
+  TVA, remise + type, notes, lignes) sont enregistrées automatiquement (`billingApi.update`)
+  avant le chargement de l'aperçu email/PDF. Les lignes invalides bloquent l'envoi. Le PDF et
+  le mail utilisent donc les données à jour.
+
+**Email personnalisable**
+- Le modal d'envoi permet de modifier l'**objet** et le **corps HTML** (RichTextArea) avant
+  l'envoi. Le backend accepte `subject`/`body` personnalisés (`SendRequest`) ; à défaut, le
+  contenu généré (lien + code) est utilisé. L'objet est historisé.
+
+**PDF sur la page publique**
+- Nouvel endpoint public `GET /api/public/billing/{token}/pdf?code=…` (PDF généré, code
+  d'accès requis).
+- Bouton « Télécharger le PDF » sur les pages publiques devis/facture
+  (`PublicQuote.pdf` / `PublicInvoice.pdf`), avec le code saisi.
+
+**Notification après validation / rejet**
+- `validatePublic` et `rejectPublic` envoient :
+  - un email de confirmation au client (validé/rejeté, motif inclus en cas de rejet) ;
+  - un email aux responsables de la société (`RESPONSIBLE_SOC` actifs) : « Le client a
+    validé/rejeté le devis/facture … ».
+- Aucun doublon si le statut n'a pas changé.
+
+**Remise pourcentage ou montant**
+- Migration `V240` : `discount_type` (`PERCENT` par défaut / `AMOUNT`) ; `V241` élargit
+  `discount` à `NUMERIC(38,2)`.
+- Backend : calcul HT selon le type (pourcentage ou soustraction du montant), validations
+  adaptées, type propagé aux DTO (interne/public), PDF et duplication.
+- Frontend : 2 radios « Pourcentage » / « Montant » (création + fiche), libellé et borne
+  dynamiques, calcul des totaux selon le type ; affichage adapté sur la page publique.
+- Valeurs par défaut : pourcentage.
+
+**Tests exécutés**
+- Backend `mvn test` : **854 tests, 0 échec** (remise montant, duplication avec type, envoi
+  personnalisé, PDF public avec code, emails client + responsable après validation).
+- Frontend `npm.cmd test` : 69 fichiers / **606 tests OK** (enregistrement implicite avant
+  envoi, objet/corps personnalisés, PDF public, remise montant) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 14:04:30 — Clients/fournisseurs : société associée recherchable, champs société en lecture seule
+
+**Tâche**
+```
+form Client :
+
+enlever le champ "Société parente (société de travail)" ; car le client appartient à la société selected 
+enlever le champ adresse, car elle existe deja dans la societe associee.
+----
+lorsqu'on veut ajouter un client, on doit avoir un input de recherche en haut qui permet de filtrer la liste des societes associes. ensuite, on selectionne la bonne société associée.
+
+apres on rappelle tous les champs de cette societe en dessous de son nom en read only.
+
+------------
+
+faire de meme pour la form fournisseur
+```
+
+**Implémentation**
+- Champs « Société parente (société de travail) » retirés des formulaires client et
+  fournisseur (la relation reste rattachée à la société de travail par défaut côté backend).
+- Champ « Adresse » retiré du formulaire client : l'adresse est reprise de la société
+  associée lors de la sélection (et l'adresse existante est conservée en édition).
+- Champ « Société associée » : ajout d'un **input de recherche** au-dessus de la liste ; la
+  liste déroulante est filtrée en direct sur le nom de la société.
+- Après sélection, une **card en lecture seule** rappelle les champs de la société :
+  nom, gérant, SIRET, code NAF, site web et adresse.
+- Même comportement pour le formulaire **fournisseur** (sans le champ adresse inexistant).
+- Les champs nom, contacts (nom/email/téléphone, avec flags), notes et actif restent éditables.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **608 tests OK** (filtre des sociétés, sélection,
+  card société en lecture seule, absence des champs parent/adresse en client et fournisseur) ;
+  `lint` OK ; `build` OK.
+- Backend inchangé sur cette tâche (dernier `mvn test` : 854 tests, 0 échec).
+
+### 2026-12-01 14:44:07 — Clients/fournisseurs : société associée en lecture seule + case Edit
+
+**Tâche**
+```
+editer un client ou fournisseur :
+
+dans le champ "Societe associée" : mettre le nom dans un input en readonly. puis juste apres une case à cocher "Edit" : lorsqu'on click dessus, on affiche le champ "rechercher une societe" et la la liste des societe en dessous qui se filtre avec la recherche.
+
+si on decoche la case, le champ recherche et la liste disparaissent.
+
+par défaut c'est décochée.
+```
+
+**Implémentation**
+- Champ « Société associée » des formulaires client et fournisseur :
+  - nom de la société sélectionnée dans un **input readonly** ;
+  - case à cocher **Edit** juste après, **décochée par défaut** ;
+  - cochée : affichage du champ « Rechercher une société » et de la liste filtrée ;
+  - décochée : recherche et liste masquées.
+- La card de rappel des champs société (nom, gérant, SIRET, NAF, site, adresse) reste
+  affichée sous le champ.
+- Le nom readonly est mis à jour après sélection ; le formulaire reste bloqué tant qu'aucune
+  société n'est sélectionnée.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **610 tests OK** (readonly + Edit décoché par défaut,
+  affichage/masquage recherche+liste, sélection et card société, client et fournisseur) ;
+  `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 854 tests, 0 échec).
+
+**Ajustement (2026-12-01 14:46:05)**
+- À la **création** d'un client/fournisseur, la case **Edit est cochée par défaut** (la
+  recherche et la liste sont visibles pour choisir la société). En **édition**, elle reste
+  décochée par défaut. Tests frontend : **610 tests OK**, `lint`/`build` OK.
+
+### 2026-12-01 15:03:19 — Prospect : contact retiré, notes, type Personne par défaut, société via inscription
+
+**Tâche**
+```
+form new prospect :
+
+enlever le champ Contact . car Nom suffit.
+
+ajouter un champ Notes (textArea) en bas.
+
+-----
+
+Type : valeur par defaut : Personne
+
+si on selectionne Type = Societe, afficher en dessous un btn "Rechercher la societe". Click sur ce btn : ouvrir la popup de "Inscrire une nouvelle société" 
+une fois la société ajoutée, on l'affiche comme pour le client et fournisseur.
+
+on n'aura donc plus besoin du bloc adresse, car il est deja dans societe ajoutee.
+```
+
+**Implémentation**
+- Champ « Contact » retiré du formulaire prospect (le nom suffit) ; la valeur existante
+  reste conservée en édition.
+- Champ **Notes** (textarea) ajouté en bas du formulaire ; stocké dans `prospect.notes`
+  (migration `V243__prospect_notes.sql`, DTO/request `notesText`).
+- Type par défaut **Personne** (frontend `emptyForm`, entité et service backend) ; option
+  Personne en premier dans la liste.
+- Type **Société** :
+  - bouton « Rechercher la société » ; il ouvre la popup `AddSocModal`
+    (« Inscrire une nouvelle société ») ;
+  - après création, récupération de la société complète et affichage d'une **card en lecture
+    seule** (nom, gérant, SIRET, NAF, site, adresse), comme pour client/fournisseur ;
+  - le bloc adresse (pays/CP/ville/rue) est **masqué** pour une société (adresse reprise de
+    la société créée) ; il reste affiché pour une personne.
+
+**Tests exécutés**
+- Backend `mvn test` : **854 tests, 0 échec** (création prospect : type Personne par défaut,
+  notes enregistrées).
+- Frontend `npm.cmd test` : 69 fichiers / **611 tests OK** (contact absent, notes présentes,
+  Personne par défaut, Société → adresse masquée + bouton + popup d'inscription) ; `lint` OK ;
+  `build` OK.
+
+### 2026-12-01 15:50:13 — Prospect : ouverture automatique de l'inscription société
+
+**Tâche**
+```
+prospect :
+
+new prospect : 
+
+quand je selectionne Type = Société, la popup "Inscrire une nouvelle société" s'ouvre 
+une fois la société ajoutée, toutes infos de cette société seront ajoutées à la form (comme pour client) 
+
+on n'a plus besoin du btn "Rechercher la société".
+```
+
+**Implémentation**
+- Le bouton « Rechercher la société » est supprimé.
+- La sélection de **Type = Société** ouvre **automatiquement** la popup
+  « Inscrire une nouvelle société » (`AddSocModal`).
+- À la création de la société, ses informations sont reprises dans le formulaire prospect :
+  nom, adresse (rue/CP/ville/pays), et card en lecture seule (gérant, SIRET, NAF, site,
+  adresse), comme pour client/fournisseur.
+- Le bloc adresse reste masqué pour un prospect de type société.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **611 tests OK** (sélection Société → popup
+  automatique, plus de bouton, adresse masquée) ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 854 tests, 0 échec).
+
+### 2026-12-01 15:59:28 — Prospect société : infos société en lecture seule à l'édition
+
+**Tâche**
+```
+prospect :
+
+edit  prospect de type société :
+
+je dois voir toutes infos de cette société en readonly dans la form (comme pour client)
+
+on n'a plus besoin du btn "Rechercher la société".
+```
+
+**Implémentation**
+- Persistance de la société associée au prospect : migration
+  `V244__prospect_company.sql` (`prospect_company_id`), relation `company` sur `Prospect`,
+  `companyId` dans les DTO/requêtes ; contrôle d'accès société (`requireSocAccess`).
+- Le `companyId` est enregistré lors de la création via « Inscrire une nouvelle société ».
+- À l'édition d'un prospect de type Société, la société associée est rechargée
+  (`GET /socs/{id}`) et affichée en **lecture seule** dans la form (nom, gérant, SIRET, NAF,
+  site, adresse), comme pour client/fournisseur ; le bloc adresse reste masqué.
+- Aucun bouton « Rechercher la société » dans la form.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (création avec société associée).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** (édition d'un prospect société →
+  card société en lecture seule, adresse masquée) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 16:09:00 — Prospect : popup société en mode « Rechercher / Sélectionner »
+
+**Tâche**
+```
+la popup "Inscrire une nouvelle société"
+
+si je suis sur le menu "Mes société" ou "Toutes les sociétés" , le comportement reste le meme.
+
+mais si je suis sur prospect, le comportement change :
+- le titre sera : "Rechercher une société"
+- le btn "Inscrire la société" sera nommé : "Séléctionner la société"
+- si la société recherchée existe deja dans la liste de "Toutes les sociétés", alors on prendra celle existe dans la liste.
+- si on click sur le btn "Séléctionner la société", la société sera associé au prospect et on ne va pas changer la société courante (selectedSoc).
+```
+
+**Implémentation**
+- `AddSocModal` : nouveau mode `select` (utilisé depuis le prospect) ; le mode `create`
+  reste inchangé pour « Mes sociétés » / « Toutes les sociétés ».
+- En mode `select` :
+  - titre « Rechercher une société » ;
+  - bouton « Sélectionner la société » ;
+  - si une société du même nom existe dans « Toutes les sociétés » (`socsApi.findAll`), elle
+    est réutilisée telle quelle (pas de doublon) ;
+  - sinon la société est créée via `authApi.addSoc` **sans changer la société courante**
+    (`applySelection` n'est pas appelé) ;
+  - la société sélectionnée/créée est associée au prospect (champ `companyId`) et affichée en
+    lecture seule.
+- Traductions fr/en/ar via `V245__i18n_add_soc_select_mode.sql`.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **613 tests OK** (titre/bouton du mode sélection,
+  réutilisation d'une société existante, association au prospect) ; `lint` OK ; `build` OK.
+- Backend `mvn test` : **855 tests, 0 échec** (migration Flyway valide).
+
+### 2026-12-01 16:16:54 — Prospects : tri par date d'ajout/modification décroissante
+
+**Tâche**
+```
+ordonner liste prospect par date d'ajout ou modif desc
+```
+
+**Implémentation**
+- `ProspectService.findAll` trie désormais les prospects par **date de mise à jour
+  décroissante** (`updatedAt`), puis `createdAt`, puis `id` (les plus récemment ajoutés ou
+  modifiés en premier).
+- L'ancien tri (actifs d'abord, dernière note, nom) est remplacé ; l'ordre renvoyé par l'API
+  est directement utilisé par la liste frontend.
+- Fonctionne pour la liste d'une société et la vue admin toutes sociétés.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (tri par mise à jour la plus récente, y compris
+  en vue admin).
+- Frontend `npm.cmd test` : 69 fichiers / **613 tests OK** ; `lint` OK ; `build` OK.
