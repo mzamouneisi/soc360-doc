@@ -294,3 +294,78 @@ ordonner liste prospect par date d'ajout ou modif desc
 - Backend `mvn test` : **855 tests, 0 échec** (tri par mise à jour la plus récente, y compris
   en vue admin).
 - Frontend `npm.cmd test` : 69 fichiers / **613 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-01 16:49:34 — Devis/factures : lien public sécurisé (jeton 256 bits expirant, sans code statique)
+
+**Tâche**
+```
+devis facture
+
+actuellement, on valide / refuse via un code securité et un lien
+
+proposer d'autres methodes bcp plus secure
+```
+
+**Méthode retenue**
+- Remplacement du **code statique** (envoyé dans le même email que le lien, donc sans second
+  facteur réel et brute-forçable) par un **jeton secret de 256 bits** intégré au lien :
+  - généré avec `SecureRandom` (32 octets, Base64 URL, ~43 caractères) ;
+  - **durée de vie limitée** : `public_token_expires_at` (30 jours), migration
+    `V246__billing_public_token_expiry.sql` ;
+  - renouvelé/expiré automatiquement lors de l'envoi (`ensurePublicToken`) ;
+  - un lien expiré est refusé (401 « Lien expiré »).
+- L'email ne contient plus de code : uniquement le **lien sécurisé** (devis/facture + PDF).
+- La page publique charge directement le document via le jeton (plus de saisie de code) ;
+  validation / rejet / paiement / PDF utilisent ce lien.
+- Colonne `public_access_code` conservée pour compatibilité mais **plus utilisée**.
+
+**Autres pistes (documentées pour la suite)**
+- OTP dynamique envoyé à la demande sur l'email du client (double facteur) ;
+- portail client authentifié (compte + OTP) ;
+- signature HMAC/JWT des liens avec nonce à usage unique et révocation.
+
+**Tests exécutés**
+- Backend `mvn test` : **855 tests, 0 échec** (lien expiré refusé, jeton long généré à
+  l'envoi, emails sans code statique, PDF lié au jeton).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** (page publique chargée par le lien,
+  expiré → erreur, validation/rejet/paiement/PDF avec jeton) ; `lint` OK ; `build` OK.
+
+### 2026-12-01 17:53:48 — Lien de validation : option A (7 jours, usage unique) + documentation
+
+**Tâche**
+```
+devis facture
+
+actuellement, on valide / refuse via un lien avec jeton secret de 256 bits qui expire dans 30 jours.
+
+on va modifier ca : 
+
+on envoie un lien jeton secret de 256 bits (utilisable 1 seule fois) au mail du client en disant : valider votre mail
+lorsque le client click dessus, on sait que ca vient du mail du client 
+on lui envoie un 2eme lien (qui expire dans 30 jours) qui permet de valider / refuser le devis / facture.
+
+qu'en pensez vous ?
+```
+Décision retenue : **option A** — un seul lien, courte durée, usage unique pour la décision,
+sans second lien longue durée.
+
+**Implémentation**
+- Lien public : jeton 256 bits, **expiration 7 jours** (au lieu de 30).
+- **Décision à usage unique** : `public_token_used_at` (migration
+  `V247__billing_public_token_used.sql`) ; une 2e validation/rejet avec le même lien est refusée.
+- Consultation et **PDF** restent accessibles jusqu'à expiration, même après décision
+  (PDF « séparé » de la décision).
+- Facture : validation consomme la décision, puis le **paiement** de la facture validée reste
+  possible via le même lien (étape finale) ; rejet = terminal.
+- Frontend : bouton **Valider** également masqué après un rejet (lien consommé).
+- Documentation ajoutée : `soc360-doc/DOC_VALIDATION_DEVIS_FACTURE.md` (principe, cycle de vie,
+  statuts, API, données, sécurité, limites, tests, alternatives OTP/portail).
+
+**Conséquence assumée**
+- Le parcours antérieur « rejeté puis validé » n'est plus possible avec le **même lien** :
+  la décision est unique. Un changement nécessiterait un nouvel envoi/lien.
+
+**Tests exécutés**
+- Backend `mvn test` : **856 tests, 0 échec** (validation unique, rejet unique, consultation/PDF
+  après décision, validation puis paiement, lien expiré).
+- Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** ; `lint` OK ; `build` OK.
