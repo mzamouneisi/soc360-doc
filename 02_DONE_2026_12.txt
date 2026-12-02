@@ -369,3 +369,40 @@ sans second lien longue durée.
 - Backend `mvn test` : **856 tests, 0 échec** (validation unique, rejet unique, consultation/PDF
   après décision, validation puis paiement, lien expiré).
 - Frontend `npm.cmd test` : 69 fichiers / **612 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-02 15:42:03 — Adresse optionnelle : warning jaune + confirmation à la sauvegarde
+
+**Tâche**
+```
+form prospect
+
+lors du remplissage du bloc Adresse, on n'affiche pas le X rouge (si invalide)
+on affiche juste une icone "Warning" en Jaune à la place de X à coté du label Adresse.
+
+mais si on click sur Save, on demande confirmation : l'adresse n'est pas valide. Voulez vous
+confirmer la saubegarde ?
+
+-----------
+
+on fera de meme dans les form où l'adresse n'est pas obligatoire dans les autres form
+eventuellement : societe, client, fournisseur
+```
+
+**Implémentation**
+- `ValidationFlag`/`FlagField` : nouveau mode `kind="warning"` → icône **⚠ jaune**
+  (`text-amber-500`) au lieu du X rouge ; le ✓ vert reste pour une adresse valide.
+- Prospect : bloc Adresse avec ⚠ à côté du label (plus de X rouge), flags pays/CP/ville/rue
+  en mode warning ; à la sauvegarde, si une valeur d'adresse est invalide, confirmation
+  « L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ? » (annulation = pas
+  d'enregistrement). Le bloc adresse n'est affiché que pour une personne.
+- Société (`SocAdmin`) : mêmes warnings jaunes sur pays/CP/ville/rue, champs vides sans
+  icône, et confirmation à l'enregistrement si l'adresse est invalide (l'ancien blocage du
+  code postal est remplacé par cette confirmation).
+- Clients / fournisseurs : plus de champ adresse dans leurs formulaires (adresse portée par
+  la société associée), donc rien à adapter côté adresse.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **614 tests OK** (prospect : warning au lieu de X,
+  confirmation de sauvegarde adresse invalide, code postal invalide confirmé ; société :
+  warning + confirmation sans appel `update` si annulé) ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 856 tests, 0 échec).
