@@ -406,3 +406,102 @@ eventuellement : societe, client, fournisseur
   confirmation de sauvegarde adresse invalide, code postal invalide confirmé ; société :
   warning + confirmation sans appel `update` si annulé) ; `lint` OK ; `build` OK.
 - Backend inchangé (dernier `mvn test` : 856 tests, 0 échec).
+
+### 2026-12-02 16:22:14 — soc-109 : devise paramétrable pour la société
+
+**Tâche**
+```
+soc-109 Rajouter un paramétrage de devise pour la société
+
+En tant que responsale de société , je dois pouvoir choisir une devise qui sera appliqué dans tout mon application ( devis, facture, chiffre d’affaire, tjm, ……)
+La devise par défaut c’est l'euro
+```
+
+**Backend**
+- Migration `V248__soc_currency.sql` : `company.currency VARCHAR(3) NOT NULL DEFAULT 'EUR'`.
+- `Soc.currency` (EUR par défaut), exposée dans `SocDto` et `SocLiteDto` (login / mes
+  sociétés / addSoc) pour que le frontend connaisse la devise de la société sélectionnée.
+- Endpoint `PUT /api/socs/{id}/currency` (`CurrencyRequest`, contrôle `RESPONSIBLE_SOC`/admin,
+  code ISO 3 lettres, normalisé en majuscules).
+- Devis/factures : la devise de la société est utilisée dans les totaux PDF, l'email d'envoi
+  et la vue publique (`PublicBillingDto.currency`).
+- Traduction `settings.billing.currency` (fr/en/ar) via `V249__i18n_soc_currency.sql`.
+
+**Frontend**
+- Paramètres société (onglet Facturation) : sélecteur **Devise** (EUR/USD/CHF/GBP, code
+  personnalisé conservé), enregistré avec le bouton Enregistrer.
+- Devise globale de formatage : `setFormatCurrency` alimenté par la société sélectionnée
+  (`SocContext`), donc chiffre d'affaires, notes de frais, fiches de paie, devis/factures,
+  etc. utilisent la devise société par défaut.
+- Pages publiques : montants formatés avec la devise du document.
+- Activité, projet et collaborateur : la devise des nouveaux enregistrements est initialisée
+  avec la devise de la société (les enregistrements existants conservent leur devise).
+
+**Tests exécutés**
+- Backend `mvn test` : **858 tests, 0 échec** (mise à jour devise normalisée + refus d'un code
+  invalide, migration Flyway valide).
+- Frontend `npm.cmd test` : 69 fichiers / **615 tests OK** (enregistrement de la devise depuis
+  les paramètres société ; pages publiques avec devise) ; `lint` OK ; `build` OK.
+
+**Ajustement (2026-12-02 16:29:37) — ajout libre d'autres devises**
+- Le sélecteur de devise devient un **champ libre** (3 lettres, majuscules) avec une liste de
+  suggestions (`datalist` : EUR, USD, GBP, CHF, CAD, MAD, TND, DZD, AED, SAR, …).
+- Backend : validation ISO 4217 via `java.util.Currency` → toute devise ISO valide est
+  acceptée (ex. **MAD**), les codes invalides sont refusés.
+- Messages d'aide/erreur traduits (`V250__i18n_soc_currency_add.sql`).
+- Tests : devise personnalisée `MAD` enregistrée (backend + Settings). Backend **858 tests**,
+  frontend **615 tests**, `lint`/`build` OK.
+
+### 2026-12-02 16:43:54 — Devise société : autocomplétion, flag valide/invalide, Save bloqué
+
+**Tâche**
+```
+soc-109 Rajouter un paramétrage de devise pour la société
+
+autocompletion à la saisie 
+
+indicateur X rouge si invalide , _/ vert si valide 
+
+desactiver btn save si invalide 
+```
+
+**Implémentation**
+- Champ devise des paramètres société : **autocomplétion** sous le champ (liste filtrée
+  pendant la saisie : EUR, USD, GBP, CHF, CAD, MAD, TND, DZD, AED, SAR, …) ; clic sur une
+  suggestion pour la choisir.
+- Validation ISO 4217 côté frontend (`Intl.supportedValuesOf('currency')`), avec repli sur la
+  liste commune :
+  - **X rouge** si la devise est vide/invalide ;
+  - **✓ vert** si valide.
+- Bouton **Enregistrer** désactivé tant que la devise est invalide (en plus de `saving`/`dirty`).
+- Backend : validation `java.util.Currency` (ISO 4217), toute devise valide acceptée (ex.
+  MAD) ; codes invalides refusés avec message traduit (`V250`).
+
+**Tests exécutés**
+- Backend `mvn test` : **858 tests, 0 échec**.
+- Frontend `npm.cmd test` : 69 fichiers / **616 tests OK** (autocomplétion MAD, X rouge sur
+  code invalide, Save désactivé puis réactivé ; devise MAD enregistrée) ; `lint` OK ;
+  `build` OK.
+
+### 2026-12-02 16:45:55 — Paramètres société : alignement devise/TVA et explication TVA sous l'input
+
+**Tâche**
+```
+parametres societe : 
+
+aligner les labaels, input, explication : 
+
+mettre "Taux appliqué par défaut aux nouveaux devis et factures (0 à 100)." en dessous l'input tva 
+```
+
+**Implémentation**
+- Section Facturation : conteneur aligné en haut (`items-start`) pour que les libellés,
+  inputs et explications des champs **Devise** et **TVA** soient alignés.
+- L'explication « Taux appliqué par défaut aux nouveaux devis et factures (0 à 100). » est
+  déplacée **sous l'input TVA** (dans le même bloc que le champ), au lieu d'être à côté.
+- L'explication de la devise reste sous son input ; les deux blocs ont la même structure
+  (libellé, champ + flag, texte d'aide).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **616 tests OK** ; `lint` OK ; `build` OK.
+- Backend inchangé (dernier `mvn test` : 858 tests, 0 échec).
