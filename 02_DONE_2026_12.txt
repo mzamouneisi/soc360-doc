@@ -651,3 +651,30 @@ Le client <nom> de la mission <nom mission> a validé ls facture ...
 - Backend `mvn test` : **861 tests, 0 échec** (email responsable contient le nom du client et de
   la mission).
 - Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK.
+
+### 2026-12-03 17:39:28 — soc-99 : prospect avec adresse erronée optionnelle enregistrable
+
+**Tâche**
+```
+soc-99 gestion des prospects 
+
+En tant que responsable société, je renseigne une adresse erronée (code postale, ville , rue)
+Je clique sur “Enregistrer” et puis je clique et puis dans la pop up de confirmation “L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ?” je clique aussi sur enregistrer
+Le prospect n’est pas enregistré et  le message d'erreur “Code postal invalide (5 chiffres pour la France)” est affiché
+
+en gros, je ne peux pas enregistrer alors que l'adresse n'est pas obligatoire, meme si elle est erronée
+```
+
+**Implémentation**
+- Backend `ProspectService` : suppression du blocage sur le code postal (France/international) lors de
+  l'enregistrement d'un prospect. L'adresse reste **optionnelle** ; la confirmation affichée par
+  l'IHM (« L'adresse n'est pas valide. Voulez-vous confirmer la sauvegarde ? ») suffit.
+- Les contrôles stricts restent sur l'email et le téléphone (facultatifs mais valides s'ils sont
+  renseignés).
+- Le prospect est désormais enregistré même avec un code postal/ville/rue erronés après
+  confirmation ; l'adresse structurée est conservée telle que saisie.
+
+**Tests exécutés**
+- Backend `mvn test` : **862 tests, 0 échec** (création d'un prospect avec code postal invalide
+  acceptée, adresse conservée).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK ; `build` OK.
