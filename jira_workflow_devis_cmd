@@ -1,0 +1,205 @@
+Le workflow Devis → Commande / Prestation → Facture → Paiement doit permettre de gérer les échanges entre un prestataire (fournisseur de services) et son client, depuis la demande initiale jusqu'au règlement.
+
+Pour une application comme SOC360, je recommande de mettre en place un workflow générique, suffisamment souple pour gérer les prestations de services informatiques (régie, forfait, maintenance, développement, etc.).
+1. Workflow global
+1. Demande de devis
+   
+   Le client exprime son besoin et demande une proposition commerciale.
+2. Création et envoi du devis
+   
+   Le prestataire prépare le devis, précise les prestations, les quantités, les prix et les conditions.
+3. Validation du devis
+   
+   Le client accepte, refuse ou demande une modification.
+4. Réalisation de la prestation
+   
+   Le prestataire exécute la prestation conformément au devis accepté.
+5. Facturation
+   
+   Le prestataire émet une facture selon les conditions convenues.
+6. Paiement
+   
+   Le client règle la facture, totalement ou partiellement.
+7. Clôture
+   
+   La facture est soldée et le dossier commercial est clôturé.
+
+2. Détail des étapes et des statuts
+A. Gestion des devis
+Le prestataire est à l'origine du devis. Il peut le créer directement ou à la suite d'une demande du client.
+
+
+
+
+
+
+
+
+etsy.com
+
+
+Statut	Signification
+Brouillon	Devis en cours de préparation
+Envoyé	Transmis au client
+En attente de réponse	Le client n'a pas encore répondu
+Accepté	Le client a validé le devis
+Refusé	Le client a refusé le devis
+À modifier	Le client demande une modification
+Expiré	La date de validité est dépassée
+Annulé	Le prestataire a annulé le devis
+
+Règles importantes :
+- Un devis accepté ne doit plus être modifiable directement.
+- Si une modification est nécessaire, créer une nouvelle version du devis.
+- Conserver l'historique des versions.
+- Enregistrer la date d'acceptation et l'identité du valideur.
+- L'acceptation doit pouvoir être matérialisée par une signature électronique ou une validation explicite du client.
+B. Gestion des prestations / commandes
+Après acceptation du devis, le prestataire peut démarrer la prestation.
+
+On peut créer automatiquement une commande ou un dossier de prestation à partir du devis accepté.
+Statut	Signification
+À planifier	Prestation acceptée, mais pas encore planifiée
+Planifiée	Date de réalisation définie
+En cours	Prestation en cours
+Suspendue	Prestation temporairement arrêtée
+Terminée	Prestation réalisée
+Annulée	Prestation annulée
+
+Pour une activité informatique, il faut distinguer plusieurs modes :
+- Régie : facturation selon les jours ou heures réellement effectués.
+- Forfait : facturation d'un montant convenu.
+- Échéancier : facturation en plusieurs étapes (acompte, jalons, solde).
+- Récurrent : facturation mensuelle ou annuelle (maintenance, abonnement).
+C. Gestion des factures
+
+
+
+
+
+
+
+
+krotoszynska.pl
+
+
+Une facture peut être créée :
+- À partir d'un devis accepté.
+- À partir d'une commande.
+- À partir d'une prestation réalisée.
+- Directement, sans devis préalable, pour certains cas.
+Statut	Signification
+Brouillon	Facture en préparation
+Émise	Facture définitive
+Envoyée	Facture transmise au client
+Partiellement payée	Paiement partiel reçu
+Payée	Totalement réglée
+En retard	Date d'échéance dépassée, solde restant
+Annulée	Facture annulée selon les règles applicables
+
+Attention : une facture émise ne doit pas être supprimée ou modifiée librement. En cas d'erreur, il faut généralement émettre un avoir, puis éventuellement une nouvelle facture.
+D. Gestion des paiements
+Un paiement est associé à une facture, mais une facture peut avoir plusieurs paiements.
+
+Exemple :
+Opération	Montant
+Facture	10 000 €
+Acompte reçu	3 000 €
+Deuxième paiement	2 000 €
+Solde restant	5 000 €
+
+Il faut gérer :
+- Paiement total ou partiel.
+- Plusieurs paiements pour une facture.
+- Date de paiement.
+- Mode de paiement (virement, carte, chèque...).
+- Référence de transaction.
+- Retards et relances.
+- Remboursements et éventuels trop-perçus.
+
+3. Relations entre les documents
+Je recommande de conserver une traçabilité complète entre les différents documents.
+Devis DEV-2026-001
+
+10 000 € HT — Accepté
+
+Commande CMD-2026-001
+
+Prestation informatique
+
+Facture FAC-001
+
+3 000 € — Acompte
+
+
+Facture FAC-002
+
+7 000 € — Solde
+
+
+
+Paiements
+
+Chaque facture possède ses propres règlements
+
+
+Il faut néanmoins prévoir des cas plus complexes :
+- Un devis peut générer plusieurs factures.
+- Une facture peut regrouper plusieurs prestations ou commandes.
+- Une commande peut être issue de plusieurs devis dans certains cas.
+- Une facture peut avoir plusieurs paiements.
+- Un avoir peut être associé à une facture.
+4. Qui fait quoi ?
+Action	Prestataire	Client
+Demander un devis		Oui
+Créer un devis	Oui	
+Modifier le devis	Oui	
+Accepter / refuser le devis		Oui
+Réaliser la prestation	Oui	
+Valider la réalisation		Oui
+Émettre une facture	Oui	
+Effectuer le paiement		Oui
+Enregistrer le paiement reçu	Oui	
+
+Le client doit pouvoir consulter ses devis, les accepter ou les refuser, télécharger ses factures et suivre ses paiements depuis son espace.
+5. Recommandations pour la conception dans SOC360
+Je conseille de séparer les objets métier suivants :
+Objet métier	Rôle
+Client	Entreprise ou personne qui achète la prestation
+Devis	Proposition commerciale
+Commande	Engagement du client
+Prestation	Travail à réaliser
+Facture	Document de facturation
+Avoir	Correction ou annulation financière d'une facture
+Paiement	Règlement reçu
+Relance	Rappel de paiement ou de validation
+
+Quelques règles de conception importantes :
+1. Ne pas confondre les statuts commerciaux et financiers. Une prestation peut être terminée alors que sa facture n'est pas payée.
+2. Prévoir des numérotations chronologiques et uniques pour les devis, factures et avoirs.
+3. Conserver les documents PDF émis et leur historique.
+4. Prévoir les acomptes, les échéances et les facturations récurrentes.
+5. Mettre en place des notifications automatiques : devis en attente, devis expirant, facture à échéance, facture en retard.
+6. Gérer les droits d'accès : le prestataire ne doit accéder qu'à ses clients et documents ; le client uniquement à ses propres documents.
+7. Prévoir les obligations françaises de facturation électronique et leur évolution réglementaire.
+6. Une question importante concernant SOC360
+Il existe deux modèles possibles, qui ne doivent pas être confondus :
+Modèle A — Prestataire et client externes
+
+Une ESN utilise SOC360 pour gérer ses propres clients et leur facturer ses prestations.
+
+Exemple : EISI Consulting facture une entreprise cliente pour une mission informatique.
+
+Modèle B — Plateforme multi-entreprises
+
+Chaque société utilisatrice de SOC360 peut être alternativement prestataire ou cliente d'une autre société.
+
+Exemple : EISI Consulting sous-traite une prestation à une autre ESN, qui lui facture ses services.
+
+Ma recommandation : concevoir SOC360 selon le modèle B, même si vous commencez par le modèle A. Cela évitera de devoir revoir toute la gestion commerciale ultérieurement.
+
+Le modèle B implique notamment de gérer les relations commerciales entre sociétés, indépendamment de leur rôle dans une transaction donnée.
+
+C'est une distinction structurante pour le modèle de données et les droits d'accès.
+
+

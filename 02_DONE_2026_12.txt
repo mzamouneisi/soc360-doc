@@ -505,3 +505,149 @@ mettre "Taux appliqué par défaut aux nouveaux devis et factures (0 à 100)." e
 **Tests exécutés**
 - Frontend `npm.cmd test` : 69 fichiers / **616 tests OK** ; `lint` OK ; `build` OK.
 - Backend inchangé (dernier `mvn test` : 858 tests, 0 échec).
+
+### 2026-12-03 15:55:46 — Devis/factures : paiement masqué, durées paramétrables, code de vérification
+
+**Tâche**
+```
+Devis Facture : 
+
+rendre invisible le btn "Payer la facture". Car on n'a pas encore mis en place un vrai systeme de paiement.
+-------------
+
+la date disponibilité de la facture : 
+Actuellement : 7 jours.
+A faire : ajouter un paramettre de societe.
+
+La date limite d’accessibilité et de disponibilité de la facture devra être indiqué au client
+-----------
+
+La durée de disponibilité d’un devis devra être paramétrable par le responsable de la société. donc un autre param de societe.
+
+Une mention dans le devis exemple « Devis valable 30 jours à compter de sa date d'émission. » est indispensable , le nombre de jours ou de mois est paramétrable par le responsable de la société
+
+----------
+
+Sécurisation de la validation ou du rejet d’un devis
+
+Afin de renforcer la sécurité lors de la validation ou du rejet d’un devis, une fenêtre pop-up s’affiche pour informer le destinataire qu’un code de vérification lui sera envoyé par e-mail.
+[Envoyer / Annuler, champ code actif après envoi, bouton Soumettre, compte à rebours 1 min, renvoi désactivé]
+La validation ou le rejet ne pourra être finalisé qu'après la saisie et la vérification réussie du code.
+```
+
+**Paiement masqué**
+- Bouton **Payer la facture** retiré de la page publique (pas de système de paiement réel).
+  L'endpoint backend de paiement est conservé pour une intégration future.
+
+**Durées paramétrables (société)**
+- Migration `V251` : `company.invoice_access_days` (défaut 7) et `company.quote_validity_days`
+  (défaut 30).
+- Paramètres société → Facturation : champs « Accès client facture (jours) » et « Validité des
+  devis (jours) » (1..365) ; endpoint `PUT /api/socs/{id}/billing-durations` ; traductions
+  `V252`.
+- À l'envoi :
+  - facture : expiration du lien = maintenant + durée d'accès facture ;
+  - devis : expiration = date d'émission + validité (fin de journée).
+- Page publique : affiche « Facture accessible jusqu'au … » (facture) et « Devis valable
+  X jours à compter de sa date d'émission. » (devis) ; DTO public enrichi
+  (`publicTokenExpiresAt`, `validityDays`).
+- La mention de validité est aussi ajoutée au **PDF** du devis et à l'**email** d'envoi.
+
+**Code de vérification par e-mail (validation/rejet)**
+- Migration `V253` : hash du code, expiration, date d'envoi, tentatives sur `billing_document`.
+- `POST /api/public/billing/{token}/request-code` : génère un code à 6 chiffres, l'envoie par
+  e-mail au client, stocke uniquement son **hash SHA-256** (validité 10 min, 1 demande/minute,
+  5 tentatives max).
+- `validate` / `reject` exigent désormais le code (`{ code }` / `{ comment, code }`) ; code
+  absent/expiré/invalide refusé, tentatives limitées.
+- Frontend : clic sur **Valider**/**Rejeter** ouvre une popup « Un code de vérification vous
+  sera envoyé par e-mail » avec **Envoyer** / **Annuler** ; après envoi, champ code actif,
+  **Soumettre le code**, compte à rebours 60 s (bouton de renvoi désactivé), commentaire
+  obligatoire pour un rejet.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (durées société, code envoyé par email + limitation
+  de renvoi, validation/rejet avec code, lien/PDF).
+- Frontend `npm.cmd test` : 69 fichiers / **617 tests OK** (popup code, envoi, code, validation/
+  rejet, pas de bouton Payer, dates d'accessibilité/validité) ; `lint` OK ; `build` OK.
+
+### 2026-12-03 16:28:39 — Dates devis/facture au format localisé
+
+**Demande**
+```
+changer la date de devis / facture :  DD/MM/YYYY  (fr) et autres formats selon la langue / pays
+```
+
+**Implémentation**
+- Liste des devis/factures : la colonne **Date** utilise `formatDate` (locale active) au lieu de
+  la date ISO (`yyyy-mm-dd`) → `01/02/2026` en français, format US/arabe selon la langue.
+- Page publique devis/facture : affichage de la date d'émission à côté du numéro, localisée.
+- PDF : date d'émission au format `DD/MM/YYYY`.
+- Les filtres/recherches internes continuent d'utiliser la date ISO (logique inchangée).
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **618 tests OK** (date localisée dans la liste) ;
+  `lint` OK ; `build` OK.
+- Backend `mvn test` : **861 tests, 0 échec**.
+
+### 2026-12-03 16:44:56 — Tableau de bord : ratio collaborateurs manager / total société
+
+**Demande**
+```
+affichage du nombre des collaborateurs dans TB : on doit afficher <nb_collabos_dont_je_suis_manager> / <nb_total>
+nb_total = nb de tous les collabos de la societe
+```
+
+**Implémentation**
+- Backend `DashboardService` :
+  - `MANAGER` : `consultants` = nombre de collaborateurs dont il est manager
+    (`countByManagerIdAndRole`), `totalConsultants` = **tous les collaborateurs de la
+    société** hors ADMIN (`countBySocIdAndRoleNot(socId, ADMIN)`).
+  - `RESPONSIBLE_SOC` : `consultants` et `totalConsultants` = tous les collaborateurs de la
+    société hors ADMIN.
+  - Repository : `countBySocIdAndRoleNot(socId, role)`.
+- Frontend tableau de bord (manager/responsable) : la carte « Collaborateurs » affiche
+  `X / Y` et un **title au survol** explicatif
+  (« Collaborateurs dont vous êtes manager / total des collaborateurs de la société »).
+  Traduction ajoutée via `V254`.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (manager 2/5, responsable total société).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** (ratio `2 / 5` + title de la carte) ;
+  `lint` OK ; `build` OK.
+
+**Ajustement (2026-12-03 16:51:23) — règle du ratio collaborateurs**
+- Pour **MANAGER et RESPONSIBLE_SOC** :
+  - numérateur = **collaborateurs dont il est manager** (subordonnés directs, hors ADMIN) via
+    `countByManagerIdAndRoleNot(userId, ADMIN)` ;
+  - dénominateur = **tous les collaborateurs de la société** hors ADMIN
+    (`countBySocIdAndRoleNot(socId, ADMIN)`).
+- Repository : ajout de `countByManagerIdAndRoleNot`.
+- Tests backend mis à jour (responsable 4/6, manager 2/5). Backend **861 tests**, frontend
+  **619 tests**, `lint`/`build` OK.
+
+### 2026-12-03 17:01:23 — Emails internes de décision : client + mission
+
+**Tâche**
+```
+changer templates des mails :
+
+1) Le client a validé le facture ...
+Le client <nom> de la mission <nom mission> a validé ls facture ...
+
+2) de meme pour : Le client a validé le devis ....
+```
+
+**Implémentation**
+- Email envoyé aux responsables après validation/rejet : l'objet et le corps utilisent désormais
+  la phrase :
+  - « Le client <nom> de la mission <nom mission> a validé/rejeté la facture <numéro>. »
+  - « Le client <nom> de la mission <nom mission> a validé/rejeté le devis <numéro>. »
+- `<nom>` = nom du client (client du document ou du projet) ; `<nom mission>` = nom du projet,
+  sinon mission libre, sinon activité, sinon « — ».
+- Le motif de rejet reste ajouté au corps ; l'email de confirmation au client est inchangé.
+
+**Tests exécutés**
+- Backend `mvn test` : **861 tests, 0 échec** (email responsable contient le nom du client et de
+  la mission).
+- Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK.
