@@ -678,3 +678,350 @@ en gros, je ne peux pas enregistrer alors que l'adresse n'est pas obligatoire, m
 - Backend `mvn test` : **862 tests, 0 échec** (création d'un prospect avec code postal invalide
   acceptée, adresse conservée).
 - Frontend `npm.cmd test` : 69 fichiers / **619 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-04 11:56:35 — soc-89 : statuts facture, paiements, annulation et avoir
+
+**Tâche**
+```
+soc-89 devis factures 
+
+Statuts de la facture : Brouillon, Envoyée, Payée partiel, Payée total, Retard, Annulée, Avoir.
+1) une facture émise ne doit pas être supprimée ou modifiée librement. En cas d'erreur, émettre un avoir.
+2) Payée partiel si paiement partiel reçu.
+3) Payée total si total des paiements >= prix total.
+4) Retard si prix total non atteint avant la date max de paiement.
+5) Annulée si le client refuse/annule ou si la société annule.
+6) remplacer "Dupliquer" par "Avoir" pour une facture : nouveau numéro, référence à la facture annulée.
+```
+
+**Statuts**
+- Enum `BillingDocumentStatus` enrichi : `PARTIALLY_PAID`, `OVERDUE`, `CREDIT_NOTE` (en plus de
+  DRAFT, SENT, VALIDATED, REJECTED, PAID, CANCELLED).
+- Libellés/couleurs frontend : Payée partiel (ambre), Payée total (vert foncé), Retard (rouge),
+  Avoir (neutre), Annulée.
+- Statut de facture calculé à la lecture (`effectiveStatus`) : payée total si
+  `paidAmount >= totalTtc`, payée partiel si `0 < paidAmount < total`, retard si la facture a
+  été envoyée (`sentToClientAt`) et que `dueDate` est dépassée.
+
+**Paiements**
+- Migration `V255` : `paid_amount` (défaut 0) et `due_date` sur `billing_document` ; `due_date`
+  initialisée à `issueDate + 30 jours` pour une facture.
+- Endpoint `POST /api/billing/{id}/payments` (`amount`) : cumule les encaissements, passe en
+  payée partiel / payée total, historise `PAYMENT`.
+- Vue facture : bouton **Encaisser** (saisie du montant) ; le paiement public met
+  `paidAmount = totalTtc`.
+
+**Annulation**
+- Rejet client d'une **facture** → statut **Annulée** (devis → Rejeté) ; email interne
+  « a annulé la facture ».
+- Endpoint `POST /api/billing/{id}/cancel` + bouton **Annuler la facture** (société).
+- Suppression d'une facture émise bloquée (backend + bouton masqué) : il faut passer par un avoir.
+
+**Avoir**
+- Duplication d'une facture → **Avoir** (`CREDIT_NOTE`) avec nouveau numéro, montants négatifs,
+  référence à la facture d'origine (`duplicatedFrom`), et la facture d'origine passe en
+  **Annulée**. Bouton de duplication libellé **Avoir** pour une facture.
+- Affichage public : titre **Avoir**, aucune action possible ; statut/notice « Annulée » pour une
+  facture annulée.
+
+**Tests exécutés**
+- Backend `mvn test` : **866 tests, 0 échec** (avoir + annulation source, annulation facture,
+  statuts partiel/retard, encaissements partiel/total, rejet facture → annulée).
+- Frontend `npm.cmd test` : 69 fichiers / **620 tests OK** (libellés/couleurs des nouveaux
+  statuts, facture annulée) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:03:05 — Annulation de facture par le prestataire
+
+**Tâche**
+```
+si le prestataire annule la facture, 
+1) il doit rediger une raison via une popup avec un textArea comme dab.
+2) on doit envoier par mail automatiquement (au presta et au client) que  la facture N° <numFact> de la mission <...> du projet <...> a été annulée par la société prestataire.
+donc on a rien à valider ou refuser.
+3) la facture devient readonly 
+4) pas de btn "Envoyer par mail"
+5) pas de btn "Supprimer la ligne"
+6) pas de btn "Ajouter une ligne"
+```
+
+**Implémentation**
+- Popup d'annulation avec **textarea multiligne** ; motif obligatoire (rejeté côté frontend et backend si vide), limité à 2000 caractères.
+- Le motif est enregistré dans la facture et dans l'historique (`CANCELLED`), donc visible en consultation et sur la page publique.
+- Emails automatiques au **client** et à la **société prestataire** (responsables SOC + auteur de l'action, sans doublon) avec le numéro, la mission, le projet, le nom de la société et le motif :
+  « La facture N° … de la mission … du projet … a été annulée par la société prestataire … ».
+- Facture annulée **readonly** : `frozen=true` pour les statuts CANCELLED / CREDIT_NOTE / PARTIALLY_PAID / OVERDUE ; blocage des modifications et de l'envoi email côté backend.
+- IHM : après annulation, disparition des boutons **Envoyer par email**, **Ajouter une ligne**, **Supprimer la ligne**, **Encaisser**, **Annuler la facture** et **Enregistrer** ; champs désactivés.
+- Aucune validation/rejet supplémentaire : le statut `CANCELLED` ferme les actions publiques client. Aucun changement de schéma (réutilisation de `rejection_comment`).
+
+**Tests exécutés**
+- Backend `mvn test` : **868 tests, 0 échec** (motif obligatoire, annulation + historique, frozen, emails client/prestataire/auteur avec mission/projet/motif, envoi interdit après annulation).
+- Frontend `npm.cmd test` : 69 fichiers / **622 tests OK** (popup motif, appel API avec motif, affichage readonly, absence des boutons interdits) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:34:04 — Liens facture → devis et facture annulée → avoir
+
+**Tâche**
+```
+une facture peut etre liée à un devis dont elle a été crée.
+une facture peut etre liée à une autre facture qui a été annulée. la facture liée devient un Avoir.
+```
+
+**Implémentation**
+- **Facture issue d'un devis** : le lien `parentQuoteId` / `parentQuoteNumber` est conservé et exposé ; la vue facture affiche **Voir le devis**.
+- **Avoir lié à une facture annulée** : l'action **Avoir** n'est proposée que sur une facture au statut `CANCELLED`. La nouvelle facture est créée en `CREDIT_NOTE`, avec montants négatifs et `duplicatedFromId` vers la facture annulée.
+- Backend : refus de créer un avoir si la facture n'est pas annulée, ou si un avoir existe déjà pour cette facture ; le statut de la facture source reste `CANCELLED`.
+- Vue : l'avoir affiche **Voir la facture annulée** ; la facture source affiche **Voir l'avoir**. Un devis affiche **Voir le devis d'origine** / **Voir la copie**.
+- Les boutons **Avoir** sont masqués sur les factures non annulées et lorsqu'un avoir existe déjà, afin de ne pas contourner le flux d'annulation (motif + emails).
+
+**Tests exécutés**
+- Backend `mvn test` : **872 tests, 0 échec** (facture liée au devis, avoir uniquement depuis une facture annulée, refus de double avoir, liens DTO).
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (absence d'Avoir sur facture non annulée, création d'un avoir lié, libellé du lien) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 16:46:41 — Régression devis validé → création de facture
+
+**Tâche**
+```
+lorsque je fais un nouveau devis; ce devis n'est pour le moement lié à aucune facture.
+je l'envoie au client
+le client valide ce devis
+dans ce cas, lorsque j'ouvre le devis, je peux voir un btn "Créer une facture" comme avant.
+lorsque click sur créer une facture, ca crée une new facture ; et on aura une popup de confirmation pour basculer vers la nouvelle facture.
+une fois basculée, cette facture a les meme elements que ce devis et un btn en bas pour basculer vers le devis parent.
+je vous rappelle que cette fonctionalité existait avant !
+ya eu une regression.
+```
+
+**Implémentation**
+- Bouton du devis validé renommé **« Créer une facture »**.
+- La conversion transmet désormais aussi **`activityId`** (mission), en plus du projet, client, consultant, libellé de mission, TVA, remise, notes et lignes : la facture reprend tous les éléments du devis.
+- Popup de confirmation **« Facture créée »** avec case **Basculer vers la nouvelle facture** ; après confirmation, fermeture du devis et ouverture de la facture.
+- Sur la facture, le lien bas de page devient **« Voir le devis parent »** et pointe vers le devis d'origine.
+- Le devis repasse ensuite en lecture seule et affiche **« Voir la facture »**.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **872 tests, 0 échec**.
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (bouton « Créer une facture », payload avec `parentQuoteId` + `activityId`, popup, ouverture de la facture, lien « Voir le devis parent ») ; `lint` OK ; `build` OK.
+- **Complément** : une facture créée directement (hors conversion d'un devis) n'est plus rattachée
+  automatiquement à un ancien devis, même pour une mission au forfait. Le bouton
+  **Voir le devis parent** reste donc absent si `parentQuoteId` est nul.
+  Tests complément : backend **873 OK**, frontend **624 OK**, `lint`/`build` OK.
+
+### 2026-12-04 17:52:53 — Avoir modifiable après duplication d'une facture annulée
+
+**Tâche**
+```
+lorsque je suis sur facture annulée
+quand je click Avoir : 
+je duplique la facture actuelle vers une nouvelle facture avec statut Avoir.
+je bascule vers cette nouvelle facture (Avoir) : elle doit etre en mode "write" : donc je peux la modifier et la renvoyer au client par mail.
+elle a un btn en bas : voir facture annulée parente.
+```
+
+**Implémentation**
+- L'action **Avoir** sur une facture annulée crée un `CREDIT_NOTE` lié (`duplicatedFromId`) puis bascule dessus.
+- Un avoir non envoyé n'est plus figé : champs, lignes, ajout/suppression de ligne, **Enregistrer** et **Envoyer par email** sont actifs.
+- Les lignes modifiées d'un avoir sont automatiquement négatives (le prix unitaire saisi reste positif) ; les totaux HT/TTC restent négatifs.
+- Après envoi, l'avoir passe en lecture seule (`sentToClientAt` → `frozen`).
+- Le bouton bas de page est **Voir la facture annulée parente** et pointe vers la facture source.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **875 tests, 0 échec** (avoir éditable, recalcul négatif, envoi email + frozen).
+- Frontend `npm.cmd test` : 69 fichiers / **624 tests OK** (avoir éditable, boutons write, lien vers la facture annulée parente) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 17:56:53 — Devis/facture validés non modifiables ni supprimables
+
+**Tâche**
+```
+lorsqu'un devis est validé, on ne peut plus le modifier ni le supprimer 
+de meme pour la facture
+```
+
+**Implémentation**
+- `delete` s'appuie désormais sur `isFrozen` : un devis validé (ou déjà facturé) et une facture validée (ou annulée/payée/partiellement payée/en retard) ne peuvent plus être supprimés, côté backend comme dans l'IHM.
+- Un devis validé reste figé (champs désactivés, pas de bouton Enregistrer) et un devis non figé peut toujours être supprimé.
+- Les factures validées suivent les mêmes règles ; les brouillons restent supprimables.
+- L'IHM masque le bouton **Supprimer** des lignes de liste et de la vue pour tout document `frozen`.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **877 tests, 0 échec** (suppression refusée des devis/factures envoyés ou validés, suppression autorisée des brouillons et avoirs non envoyés).
+- Frontend `npm.cmd test` : 69 fichiers / **625 tests OK** (boutons Supprimer absents sur devis envoyé/validé) ; `lint` OK ; `build` OK.
+
+### 2026-12-04 17:56:56 — Devis/facture envoyés non modifiables ni supprimables
+
+**Tâche**
+```
+un devis / facture envoyée ne peut plus etre modifiee ni supprimee
+```
+
+**Implémentation**
+- `isFrozen` couvre explicitement les devis au statut `SENT` / `VALIDATED` et tout document ayant `sentToClientAt`, en plus des devis validés et des factures émises.
+- `update` et `delete` refusent ces documents ; la suppression n'est plus autorisée pour un devis envoyé (même sans facture générée).
+- L'IHM masque **Supprimer** et **Enregistrer** dès que le document est figé ; la vue reste consultable.
+- Les avoirs non envoyés restent modifiables/supprimables comme prévu, puis deviennent figés après envoi.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **877 tests, 0 échec** (envoi/validation → update et delete refusés ; brouillons et avoirs non envoyés autorisés).
+- Frontend `npm.cmd test` : 69 fichiers / **625 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:27:19 — Titre, e-mail et PDF d'un avoir
+
+**Tâche**
+```
+Facture de statut Avoir :
+
+Son titre : Avoir - <num> - <client> - <mission> - <adresse> / Facture Annulée <num> 
+
+lors de l'envoi vers le client :
+Sujet = <Son titre>
+Message : Bonjour <NomClient>, ... l'<Son titre> d'un montant de <montantAvoir> EUR TTC ...
+Pour consulter l'Avoir, la valider ou la rejeter : Consulter la facture
+Avoir accessible jusqu'au <dateFin>. Cordialement
+Titre du pdf envoyé : <Son titre>
+```
+
+**Implémentation**
+- Nouveau helper backend `BillingDocumentTitle` : construit le titre complet
+  **Avoir - <num> - <client> - <mission> - <adresse> / Facture Annulée <num facture source>**.
+- Ce titre est exposé dans `BillingDocumentDto.title` et `PublicBillingDto.title` (null pour devis/factures classiques).
+- E-mail avoir : **sujet = titre complet**, corps avec « Bonjour <client> », montant TTC + devise,
+  lien **Consulter la facture**, mention **Avoir accessible jusqu'au <date>**, signature.
+- PDF avoir : le titre du document utilise le titre complet (au lieu de « FACTURE n° »).
+- IHM : titre complet dans la vue interne et la page publique ; mention « Avoir accessible jusqu'au ».
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (titre avec client/mission/adresse/facture annulée, sujet et corps e-mail avoir, envoi).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** (titre complet et accessibilité de l'avoir sur la page publique) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:35:27 — Montants positifs d'un avoir dans l'e-mail et le PDF
+
+**Tâche**
+```
+pourquoi le montant de l'avoir est négatif ?
+dans le message du mail et le pdf : ... montant de -2200.00 EUR TTC ...
+PDF : Total ligne -2000,00 / Total HT -2000,00 / Total TTC -2200,00
+```
+
+**Implémentation**
+- Les montants restent négatifs **en base** (écriture comptable de l'avoir), mais sont affichés en **valeur absolue** dans les documents destinés au client.
+- **E-mail avoir** : le montant TTC est désormais positif (ex. `2200.00 EUR TTC`) ; sujet, titre, lien et date inchangés.
+- **PDF avoir** : totaux de ligne, Total HT et Total TTC affichés en positif ; les prix unitaires et quantités restent saisis positifs.
+- **Page publique avoir** : lignes, remise et totaux affichés en positif, avec le titre complet et la date d'accessibilité.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (corps e-mail avec montant positif).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** (page publique avoir : ligne, HT et TTC positifs) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 10:55:42 — Nouvelle norme de numérotation des devis et factures
+
+**Tâche**
+```
+devis : <yyyy>-<mm>-<dd>-<HH>-<MM>
+facture liée à un devis : <yyyy>-<mm>-<dd>-<HH>-<MM>_<numDevis>
+facture toute seule : <yyyy>-<mm>-<dd>-<HH>-<MM>
+avoir lié à une facture annulée : <yyyy>-<mm>-<dd>-<HH>-<MM>_<NumFactureAnnulee>
+```
+
+**Implémentation**
+- `generateNumber` utilise désormais la date d'émission + l'heure de création à la minute
+  (`yyyy-MM-dd-HH-mm`), sans compteur journalier.
+- **Devis** : numéro horodaté simple.
+- **Facture issue d'un devis** : horodatage + `_<numéro du devis>`.
+- **Facture créée seule** : horodatage simple, sans underscore.
+- **Avoir** : horodatage + `_<numéro de la facture annulée source>`.
+- Un suffixe court (`-2`, `-3`…) n'est ajouté qu'en cas de collision dans la même minute,
+  pour garantir l'unicité.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **878 tests, 0 échec** (devis horodaté, facture seule sans underscore,
+  facture liée au devis, avoir suffixé par la facture annulée).
+- Frontend `npm.cmd test` : 69 fichiers / **626 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-07 11:24:57 — Encaissement et annulation uniquement après envoi de la facture
+
+**Tâche**
+```
+on ne peut pas encaisser ou annuler une facture avant qu'elle soit envoyée
+```
+
+**Implémentation**
+- Backend : `recordPayment` et `cancelInvoice` refusent une facture sans `sentToClientAt`.
+- IHM : les boutons **Encaisser** et **Annuler la facture** ne sont affichés que pour une facture envoyée.
+- Le flux reste inchangé après envoi (encaissement partiel/total, annulation avec motif et emails).
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **880 tests, 0 échec** (refus d'encaissement/annulation sur brouillon, autorisation après envoi).
+- Frontend `npm.cmd test` : 69 fichiers / **628 tests OK** (boutons absents avant envoi, présents après envoi).
+
+### 2026-12-07 11:25:00 — Bouton « Soumettre le code » désactivé si code vide
+
+**Tâche**
+```
+si champ code de verification est vide, alors btn "Soumettre le code" est desactivé
+```
+
+**Implémentation**
+- Le bouton **Soumettre le code** est `disabled` tant que le champ code est vide (ou ne contient que des espaces), en plus du verrouillage pendant l'envoi.
+- La touche **Entrée** reste active pour soumettre dès que le code est renseigné.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **628 tests OK** (bouton désactivé champ vide, actif après saisie, soumission par Entrée) ; `lint` OK ; `build` OK.
+
+### 2026-12-07 11:39:09 — Motif de rejet obligatoire avant envoi du code
+
+**Tâche**
+```
+Rejeter le document (devis ou facture)
+Motif de rejet est obligatoire
+donc le btn envoyer est desactivé si motif vide ou plein d'espaces
+```
+
+**Implémentation**
+- Dans la popup de rejet, le bouton **Envoyer** (demande du code) est désactivé tant que le motif est vide ou composé uniquement d'espaces.
+- Le bouton **Soumettre le code** applique la même règle pour un rejet.
+- La touche Entrée reste liée à la validation du code.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (motif vide/espaces → Envoyer désactivé ; motif saisi → actif).
+
+### 2026-12-07 11:39:13 — Encaisser un avoir envoyé
+
+**Tâche**
+```
+afficher le btn "Encaisser" pour la facture de statut Avoir, envoyé
+```
+
+**Implémentation**
+- Le bouton **Encaisser** est affiché pour une facture de statut `CREDIT_NOTE` envoyée.
+- Backend : `recordPayment` accepte un avoir envoyé ; le statut reste `CREDIT_NOTE` et le montant encaissé est cumulé sur la valeur absolue du TTC de l'avoir.
+- Le bouton est désactivé une fois l'avoir totalement encaissé.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **882 tests, 0 échec** (paiement d'un avoir envoyé, statut conservé, rejet d'un paiement déjà total).
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (bouton Encaisser sur avoir envoyé, désactivation après paiement total).
+
+### 2026-12-07 11:39:17 — Désactiver Encaisser une fois la facture payée totalement
+
+**Tâche**
+```
+si une facture est payée totalement, desactiver le btn "Encaisser"
+```
+
+**Implémentation**
+- Le bouton **Encaisser** reste visible mais est désactivé lorsque le statut est `PAID` ou lorsque `paidAmount >= |totalTtc|`.
+- Backend : `recordPayment` refuse un encaissement supplémentaire sur une facture déjà payée totalement ou au statut `PAID`.
+- `paidAmount` est exposé dans `BillingDocumentDto` pour piloter l'état du bouton.
+- Aucun changement de schéma.
+
+**Tests exécutés**
+- Backend `mvn test` : **882 tests, 0 échec** (rejet d'un paiement sur facture totalement payée).
+- Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (bouton présent mais désactivé sur facture payée).
