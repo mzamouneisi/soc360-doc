@@ -1025,3 +1025,33 @@ si une facture est payée totalement, desactiver le btn "Encaisser"
 **Tests exécutés**
 - Backend `mvn test` : **882 tests, 0 échec** (rejet d'un paiement sur facture totalement payée).
 - Frontend `npm.cmd test` : 69 fichiers / **630 tests OK** (bouton présent mais désactivé sur facture payée).
+
+### 2026-12-07 15:59:08 — Audit notifications de rappel CRA (RF12 à RF18)
+
+**Tâche**
+Vérification et complétion de l'implémentation des notifications de rappel CRA,
+principalement RF12 à RF18 (consultation, modification, désactivation, réactivation,
+suppression, actions administrateur et traçabilité).
+
+**Implémentation**
+- **RF12** : un Manager ne voit plus que ses propres configurations ; le Responsable Société
+  voit toutes celles de sa société. La liste affiche le propriétaire, le type (ponctuel/récurrent),
+  la périodicité, l'option email et la date de dernière modification.
+- **RF13** : une modification recalcule la prochaine occurrence strictement future ; une occurrence
+  passée ou déjà exécutée n'est pas rejouée.
+- **RF14/RF15** : désactivation effective ; réactivation sans envoi rétroactif, la prochaine
+  occurrence est recalculée à partir de maintenant (récurrent) ou ignorée si déjà exécutée (ponctuel).
+- **RF16/RF17** : confirmation spécifique dans l'IHM avant modification, changement de statut ou
+  suppression d'une configuration d'un manager par le Responsable Société. Le propriétaire reçoit
+  une notification in-app (action, nom de la configuration, auteur, date).
+- **RF18** : nouvelle table Flyway `notification_config_history` et endpoint
+  `GET /api/notification-configs/history` ; actions CREATED / UPDATED / DISABLED / ENABLED /
+  DELETED tracées avec auteur, propriétaire, société et indicateur d'action administrative.
+  L'IHM expose un historique des actions consultable.
+- Ajout des traductions associées (Flyway V257).
+
+**Tests exécutés**
+- Backend `mvn test` : **887 tests, 0 échec** (visibilité manager, réactivation sans rétroactif,
+  audit + notification du propriétaire à la désactivation et à la suppression, historique filtré).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** (confirmation administrateur, historique
+  des actions) ; `lint` OK ; `build` OK.
