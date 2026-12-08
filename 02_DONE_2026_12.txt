@@ -1055,3 +1055,132 @@ suppression, actions administrateur et traçabilité).
   audit + notification du propriétaire à la désactivation et à la suppression, historique filtré).
 - Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** (confirmation administrateur, historique
   des actions) ; `lint` OK ; `build` OK.
+
+### 2026-12-08 10:52:48 — Audit soc-100 : configuration de paiement, historisation et sécurité admin
+
+**Tâche**
+Vérification de l'implémentation de la configuration de paiement : opération réservée au
+username `admin`, historisation, notification email aux ADMIN, historisation des changements
+du mot de passe admin (formulaire ou BDD), coordonnées bancaires lues depuis la Google Sheet
+(A1 = IBAN, B1 = valeur).
+
+**Vérification**
+- **Accès admin uniquement** : endpoints `/api/subscription-billing/config` et
+  `/config/history` protégés par `hasRole('ADMIN')` + contrôle du username `admin` ;
+  route IHM `AdminAccountRoute` et menu limités à `admin`.
+- **Configuration de paiement** : carte/PayPal, clés, webhook, mode, essai/facturation,
+  devise, prix mensuel et coordonnées bancaires ; mise à jour enregistrée en base.
+- **Historisation** : chaque modification crée une entrée `payment_config_history`
+  (avant/après, auteur, date) et l'IHM affiche l'historique.
+- **Email** : après modification, notification envoyée à tous les utilisateurs actifs
+  de rôle `ADMIN`.
+- **Mot de passe admin** : changements via formulaire/réinitialisation historisés dans
+  `admin_password_history` ; les modifications directes en BDD sont détectées par le contrôle
+  périodique et notifiées par email à tous les ADMIN.
+- **Google Sheet** : URL configurée, lecture CSV des colonnes A/B ; la feuille actuelle fournit
+  bien l'IBAN en A1/B1 (valeur non recopiée dans ce journal).
+
+**Tests exécutés**
+- Backend `mvn test` : **887 tests, 0 échec** (accès admin, historique + emails configuration,
+  détection changement BDD et formulaire du mot de passe admin, lecture feuille bancaire).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:38:56 — Carte bancaire de la société pour payer les abonnements
+
+**Tâche**
+```
+paramettrer les infos CB de la société afin de payer les abonnements (facturation)
+```
+
+**Implémentation**
+- Nouvelle table Flyway `soc_payment_card` (une carte par société) : titulaire, marque, 4 derniers
+  chiffres, mois/année d'expiration et token technique. **Aucun numéro complet ni CVC n'est stocké.**
+- Endpoints `GET/PUT /api/subscription-billing/card` réservés aux rôles ADMIN/RESPONSIBLE_SOC,
+  avec isolation via `effectiveSocId` / `requireSocAccess`.
+- Validation backend : numéro Luhn, date d'expiration future, CVC 3-4 chiffres ; marque déduite
+  (VISA, MASTERCARD, AMEX).
+- Le paiement par CB exige une carte enregistrée et non expirée ; la référence du paiement devient
+  `CB **** <last4>`.
+- IHM Facturation : section **Carte bancaire de la société** (titulaire, numéro, expiration, CVC),
+  affichage masqué de la carte enregistrée, bouton CB désactivé tant qu'aucune carte n'est configurée.
+- Traductions ajoutées (Flyway V262).
+
+**Tests exécutés**
+- Backend `mvn test` : **895 tests, 0 échec** (validation carte, stockage masqué, refus du paiement
+  CB sans carte, prix Google Sheet B2-B5).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:52:28 — Activation/désactivation du paiement réel par le compte admin
+
+**Tâche**
+```
+le user avec username admin a la possibilité d'activer le vrai paiment de l'abonnement dans facturation via un btn active/desactive.
+```
+
+**Implémentation**
+- Endpoint admin `POST /api/subscription-billing/config/real-payment?enabled=true|false`,
+  réservé au rôle ADMIN et au username `admin` (même contrôle que la configuration de paiement).
+- Le basculement utilise le flag `billingEnabled` : lorsqu'il est désactivé, les paiements
+  d'abonnement sont bloqués ; lorsqu'il est activé, les boutons CB/PayPal sont disponibles.
+- Chaque basculement est historisé (`payment_config_history`) et notifié par email aux ADMIN.
+- L'IHM **Facturation** est désormais accessible au compte admin ; un bloc
+  **Paiement réel des abonnements** avec bouton **Activer/Désactiver** n'est affiché qu'au
+  username `admin`.
+- Aucun changement de schéma hors migration i18n V263.
+
+**Tests exécutés**
+- Backend `mvn test` : **897 tests, 0 échec** (bascule admin, refus non-admin, historique + email).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 11:58:49 — Paiements réels/simulés et purge des paiements simulés
+
+**Tâche**
+```
+chaque paiement doit avoir un champ indicant que ce paiment est reel ou similé.
+ca doit apparaitre dans la liste des paiements d'un responsable soc.
+le responsable soc peut supprimer tous les paiements simulés via un btn et confirmation.
+```
+
+**Implémentation**
+- Migration Flyway : `payment.simulated` (défaut TRUE pour l'historique) et
+  `payment_config.real_payment_enabled` (défaut FALSE).
+- Le bouton admin **Paiement réel** bascule désormais `real_payment_enabled` (et non la
+  facturation) ; chaque nouveau paiement est marqué **Réel** ou **Simulé** selon ce flag.
+- `PaymentDto` expose `simulated` ; la liste des paiements de la Facturation affiche
+  **Réel / Simulé**.
+- Nouveau endpoint `DELETE /api/subscription-billing/payments/simulated?socId=...` accessible
+  au Responsable SOC/ADMIN, avec isolation société.
+- L'IHM Facturation affiche le bouton **Supprimer les paiements simulés** (Responsable SOC)
+  avec confirmation, puis recharge la liste.
+- Traductions ajoutées (Flyway V265).
+
+**Tests exécutés**
+- Backend `mvn test` : **899 tests, 0 échec** (paiement simulé par défaut, réel quand le flag
+  est actif, suppression des paiements simulés, bascule admin + historique/email).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-08 12:04:41 — Plusieurs cartes bancaires par société
+
+**Tâche**
+```
+un responsable soc peut avoir plusieurs CB
+il peut mettre une par défaut
+il peut activer / désactiver une CB
+il ne peut pas tout désactiver
+```
+
+**Implémentation**
+- Migration V266 : `soc_payment_card` passe à plusieurs cartes par société avec `active`
+  et `is_default` ; la carte existante est conservée (active + par défaut).
+- Endpoints : `GET/POST /cards`, `POST /cards/{id}/default`, `POST /cards/{id}/active`.
+- Règles backend : une seule carte par défaut, une carte inactive ne peut pas être par défaut,
+  désactivation de la dernière carte active refusée, réaffectation automatique du défaut si besoin.
+- IHM Facturation : liste des cartes, badge **Par défaut**, statut actif/inactif, boutons
+  **Définir par défaut**, **Activer/Désactiver**, formulaire d'ajout. Le paiement CB utilise
+  la carte active par défaut.
+- Traductions ajoutées (Flyway V267).
+
+**Tests exécutés**
+- Backend `mvn test` : **901 tests, 0 échec** (création multi-cartes, défaut unique, activation/
+  désactivation, refus de désactiver la dernière carte active).
+- Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
