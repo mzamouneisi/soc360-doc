@@ -1184,3 +1184,214 @@ il ne peut pas tout désactiver
 - Backend `mvn test` : **901 tests, 0 échec** (création multi-cartes, défaut unique, activation/
   désactivation, refus de désactiver la dernière carte active).
 - Frontend `npm.cmd test` : 69 fichiers / **632 tests OK** ; `lint` OK ; `build` OK.
+
+### 2026-12-09 17:42:46 — Stripe CLI : « stripe: command not found » (test local des webhooks)
+
+**Tâche**
+```
+stripe listen --forward-to localhost:8080/api/public/stripe/webhook
+stripe: command not found
+```
+
+**Réponse / solution**
+- La CLI Stripe n'est pas installée (Windows / git-bash) : le webhook
+  `/api/public/stripe/webhook` ne peut donc pas être relayé en local.
+- Installation Windows : `winget install --id Stripe.StripeCLI -e` (ou
+  `scoop install stripe`), puis rouvrir le terminal.
+- Authentification : `stripe login`.
+- Relais local : `stripe listen --forward-to localhost:8080/api/public/stripe/webhook`.
+- La CLI affiche un secret `whsec_...` **propre au relais local** ; le coller dans
+  IHM admin → Paramètres de paiement → « Secret webhook carte » (différent du secret du
+  Dashboard Stripe).
+- Correspondance des clés : `sk_test_...` → « Clé secrète carte » ; `pk_test_...` →
+  « Clé publique carte ».
+- Pour une vraie destination : URL `<backend>/api/public/stripe/webhook`.
+
+Aucun code modifié ; pas de test applicatif requis (tâche d'environnement/outillage).
+
+### 2026-12-09 17:42:46 — Répartition des clés de paiement : Google Sheet vs BDD (avis)
+
+**Tâche**
+```
+que pensez vous si je met :
+Clé publique carte : dans le fichier google sheet
+Clé secrète carte : en bdd
+Identifiant client PayPal : dans le fichier google sheet
+Secret PayPal : en bdd crypté
+```
+
+**Avis**
+- Le principe « public → Google Sheet / secrets → BDD » est cohérent : la clé publiable
+  Stripe (`pk_...`) et le client id PayPal ne sont pas des secrets.
+- MAIS l'état actuel stocke **déjà** les 4 valeurs en base (`payment_config`), et les
+  secrets (`cardSecretKey`, `cardWebhookSecret`, `paypalSecret`) en **clair** (aucun
+  chiffrement) — `SubscriptionBillingService.java:432-442`. C'est le vrai point à corriger.
+- Recommandations :
+  1. **Chiffrer au repos** les secrets en BDD (AES-GCM, clé via variable d'env / secret
+     manager) — priorité.
+  2. Les clés publiques peuvent rester en BDD : l'historisation (`payment_config_history`)
+     et l'email ADMIN existent déjà ; un Google Sheet perd la traçabilité et ajoute une
+     dépendance réseau.
+  3. Éviter de disperser la config sur deux supports ; si le Sheet est retenu (déjà utilisé
+     pour banque/prix), documenter la source de vérité de chaque champ.
+  4. En prod, préférer un secret manager (Azure Key Vault) aux secrets BDD/Sheet.
+- PayPal : champs présents mais seul **Stripe Checkout** est réellement implémenté
+  (`StripeCheckoutService`) ; le secret PayPal n'est pas encore utilisé par un flux de paiement.
+
+Aucun code modifié ; décision d'architecture, pas de test.
+
+### 2026-12-09 17:42:46 — Hébergement SOC360 : recommandation qualité/prix
+
+**Tâche**
+```
+quel hebergement proposez vous pour soc360 avec une bonne qualité/prix ?
+```
+
+**Contexte actuel**
+- Backend Spring Boot conteneurisé sur **Azure Container Apps** (dev/prod).
+- **PostgreSQL** sur Azure Database for PostgreSQL (dev/prod).
+- Front React statique sur **GitHub Pages** ; email via SMTP Gmail.
+
+**Recommandation**
+- Rester **Azure** (cohérence, déjà en place) : Container Apps (scale-to-zero) + PostgreSQL
+  Flexible Server Burstable B1ms, ~20-40 €/mois selon charge ; bon rapport qualité/prix,
+  backups et SSL inclus.
+- Alternatives :
+  - **Railway / Render / Fly.io** : Docker simple + PostgreSQL managé, ~15-30 €/mois ;
+    très bon pour PME/démo.
+  - **Hetzner** (VPS + Docker + Caddy/Traefik + PostgreSQL) : le moins cher à l'échelle
+    (~5-10 €/mois) mais administration/sécurité/backups à gérer.
+  - **Scaleway / OVHcloud** (France) : souveraineté RGPD, prix corrects, PostgreSQL managé.
+- Front : GitHub Pages gratuit suffit ; sinon Cloudflare Pages / Netlify.
+- Email : remplacer un Gmail perso par un service transactionnel (Brevo, Postmark, Mailgun)
+  pour la délivrabilité.
+- Critères : RGPD/localisation, sauvegardes, TLS, gestion des secrets (Key Vault), coût prévisible.
+
+Aucun code modifié ; conseil, pas de test.
+
+### 2026-12-09 17:42:46 — Stripe : remplir la configuration de la destination webhook
+
+**Tâche**
+```
+aidez moi a remplir :
+Configurer la destination ... Nom de la destination ... URL d'endpoint ... Description ...
+Événements de : Votre compte ; Style de charge utile : Instantané ;
+Version de l'API : 2026-11-18.endive ; Écoute : 7 événements
+```
+
+**Valeurs proposées**
+- **Événements de** : `Votre compte`.
+- **Style de charge utile** : `Instantané` (snapshot) — OK.
+- **Version de l'API** : `2026-11-18.endive` — OK (le backend lit `type`,
+  `data.object.metadata` et `amount_total`, stables).
+- **Écoute** : garder **uniquement `checkout.session.completed`** ; le code n'exploite que cet
+  événement (`StripeWebhookController.java:28`). Les autres n'ont aucun effet (bruit inutile) ;
+  si Stripe les garde par défaut, ils sont simplement ignorés.
+- **Nom de la destination** : `soc360` (ou `soc360-abonnements`).
+- **URL d'endpoint** :
+  - Prod : `https://esn360-backend-v2-prod.whiteforest-96ad5fb7.francecentral.azurecontainerapps.io/api/public/stripe/webhook`
+  - Dev/test : `https://esn360-backend-v2-dev.whiteforest-96ad5fb7.francecentral.azurecontainerapps.io/api/public/stripe/webhook`
+  - Local : URL de tunnel (ngrok / `stripe listen`) vers
+    `localhost:8080/api/public/stripe/webhook`.
+- **Description** : « Paiements Stripe des abonnements SOC360 — confirmation
+  checkout.session.completed vers le backend. »
+- Après création : copier le **Signing secret** `whsec_...` dans IHM admin → Paramètres de
+  paiement → « Secret webhook carte » (ne pas confondre avec `sk_...`, la clé secrète carte).
+
+Aucun code modifié ; configuration, pas de test.
+
+### 2026-12-10 09:28:04 — Feuille de facturation : relecture, doc, parsing Stripe/PayPal public et partage
+
+**Tâche**
+```
+relire le google sheet des param de facturation
+mettre ces infos comme exemple dans le doc_paiements.docx
+reorganiser le code par rapport à ca
+est ce que je peut faire en sorte que le fichier google sheet soit partagé que pour
+l'application soc360 et opencode pour le dev ?
+```
+
+**Relecture de la feuille** (`export?format=csv`, onglet courant)
+- En-têtes : `Abonnement | Prix | UNITE | BANQUE : | … | Stripe : | … | PayPal :`.
+- Abonnements (A/B/C) : `Ponctuel=1€`, `1 MOIS=1€`, `3 MOIS=2€`, `6 MOIS=3€`, `1 Année=4€`.
+- Bloc BANQUE (D/E) : `Titulaire du compte CB`, `IBAN`, `BIC`, `RIB`.
+- Bloc Stripe (F/G) : `Prestataire carte = Stripe`, `Clé publique carte = pk_test_…`,
+  `Clé secrète = sk_test_…`, `Destinations d'événements = …/api/public/stripe/webhook`,
+  `Clé secrète de signature = whsec_…`.
+- Bloc PayPal (H/I) : `Identifiant client PayPal` (valeur vide dans la feuille actuelle).
+- **Alerte sécurité** : la feuille est exportable en CSV **sans authentification** et contient
+  une clé secrète Stripe de test (`sk_test_…`) et un secret de signature (`whsec_…`) en clair.
+  Ils doivent être retirés de la feuille et saisis uniquement dans Paramètres de paiement (BDD).
+
+**Documentation** (`doc_paiement_cb.docx`, pas `doc_paiements.docx`)
+- Tableau des zones aligné sur la feuille réelle : A/B/C (libellé/prix/unité), BANQUE D/E,
+  Stripe F/G, PayPal H/I.
+- Tableau des prix forfaitaires mis à jour avec les valeurs réelles : 1/2/3/4 € (B2–B5).
+- Ajout d'un **avertissement** (aucun secret dans la feuille) et d'un exemple de disposition.
+- §2 et §10 corrigés : valeurs publiques lues dans la Sheet (prix, banque, prestataire/clé
+  publique, identifiant PayPal), secrets en BDD ; cible de chiffrement AES-GCM conservée.
+- Secrets volontairement **masqués** dans le document (`sk_test_…`, `whsec_…`).
+
+**Réorganisation du code**
+- `BankDetailsSheetService.BankDetails` enrichi de 4 champs publics : `cardProvider`,
+  `cardPublicKey`, `stripeDestinationUrl`, `paypalClientId`.
+- `parse(...)` reconnaît les libellés des blocs Stripe/PayPal (`PRESTATAIRE CARTE`,
+  `CLE PUBLIQUE CARTE`, `DESTINATIONS D'EVENEMENTS`, `IDENTIFIANT CLIENT PAYPAL`) ;
+  les libellés de **secrets** (`Clé secrète`, `Clé secrète de signature`) sont explicitement
+  ignorés : aucun secret n'est lu depuis la feuille.
+- `SubscriptionBillingService.toConfigDto` : les valeurs publiques de la feuille priment sur
+  la BDD (repli BDD si absentes) pour `cardProvider`, `cardPublicKey`, `paypalClientId`.
+  Les secrets restent lus/stokés en BDD (`sk_`, `whsec_`, secret PayPal) et ne sont jamais exposés.
+- Aucune migration Flyway (pas de changement de schéma) ; isolation multi-société inchangée.
+
+**Partage de la Google Sheet (réponse à la question)**
+- Tant que le backend lit la feuille via l'export CSV public, la feuille doit rester
+  « publiée sur le web / accessible par lien » : impossible de la restreindre sans casser la
+  lecture actuelle.
+- Pour ne la partager qu'avec l'application et le dev : utiliser un **compte de service Google**,
+  partager la feuille en lecture avec l'e-mail du compte de service (+ le compte Google du dev),
+  et faire lire le backend via l'**API Google Sheets authentifiée** (credentials du compte de
+  service). Cela nécessite une dépendance Google API + un secret de credentials, donc un
+  changement de code dédié (non réalisé ici).
+- Désactiver « Publier sur le web » / « Tout utilisateur disposant du lien » et supprimer
+  immédiatement les secrets de la feuille. Recommandation durable : laisser les secrets en BDD
+  (chiffrés) et ne mettre dans la feuille que les données publiques.
+
+**Tests exécutés**
+- Backend `mvn test` : **911 tests, 0 échec** (dont `BankDetailsSheetServiceTest` 9 tests :
+  lecture des blocs Stripe/PayPal publics et non-lecture des secrets ; `SubscriptionBillingServiceTest`
+  39 tests : priorité feuille pour les valeurs publiques + repli BDD).
+- Frontend non modifié.
+
+### 2026-12-10 10:45:13 — Paramètres de paiement : libellés « Prix Ponctuel » et « abonnements récurrents »
+
+**Tâche**
+```
+parametres-paiement
+user admin
+
+remplacer "Prix mensuel" par "Prix Ponctuel" : on paye une seule fois.
+remplacer "Prix des abonnements" par "Prix des abonnements récurents" : ca se repete chaque mois, 3 mois, 6 mois, 12 mois.
+
+changer le code en conséquence.
+```
+
+**Implémentation**
+- Migration Flyway `V275__i18n_payment_price_labels.sql` (UPDATE des traductions) :
+  - `PaymentSettings.monthlyPrice` → « Prix Ponctuel » / « One-time price » / « سعر لمرة واحدة ».
+  - `PaymentSettings.prices` → « Prix des abonnements récurrents » / « Recurring subscription prices » /
+    « أسعار الاشتراكات المتكررة ».
+  - `PaymentSettings.priceHint` ajusté : référence au « prix ponctuel × durée ».
+- Frontend `src/i18n/messages.ts` : mêmes libellés en repli (fr/en/ar) + ajout des clés
+  `PaymentSettings.prices`, `priceHint`, `price1Month`, `price3Months`, `price6Months`,
+  `price12Months`, `bankDbSource`.
+- Backend : message de validation cohérent (« Le prix ponctuel ne peut pas être négatif ») et
+  commentaires alignés ; aucune modification de champ, d'API ni de schéma autre que la migration i18n.
+- Doc `doc_paiement_cb.docx` : « prix des abonnements récurrents », « prix ponctuel × durée » et
+  dépannage mis à jour.
+- Aucun changement de logique de calcul : le prix ponctuel reste le tarif de repli
+  (`prix ponctuel × durée`) si aucun forfait récurrent n'est renseigné.
+
+**Tests exécutés**
+- Backend `mvn test` : **916 tests, 0 échec** (migration V275 valide).
+- Frontend `npm.cmd run lint` OK ; `npm.cmd test` : 70 fichiers / **636 tests OK** ; `npm.cmd run build` OK.
