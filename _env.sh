@@ -272,22 +272,29 @@ function sdsoc360() {
 		read zz
 
 	}
-	# Le test « modifié » est fait projet par projet juste avant le commit.
-	# save_projs_soc360 remplit SOC360_SAVED_PROJS, utilisé par le déploiement et les miroirs.
+	# Check « dépôt modifié ? » TOUT AU DÉBUT : seuls les dépôts modifiés sont
+	# sauvegardés ET déployés. Un dépôt non modifié n'est ni commité ni déployé.
+	local changed=$(getProjsSoc360Modified)
+	if [ -z "$changed" ]; then
+		echo "sdsoc360 : aucun dépôt modifié, rien à sauvegarder ni déployer."
+		return 0
+	fi
+	echo "sdsoc360 : dépôts modifiés : $changed"
+
 	SOC360_SAVE_RAN=""
 	SOC360_SAVED_PROJS=""
 
-	save_projs_soc360 "$comment"
-	deploy_projs_soc360
+	save_projs_soc360 "$comment" $changed
+	deploy_projs_soc360 $changed
 
 	echo "
 		end minimal of : $0 $* 
 		$(date_now.sh)
 	"
 
-	save_projs_soc360_bitbucket "$comment"
+	save_projs_soc360_bitbucket "$comment" $changed
 
-	save_projs_soc360_mza "$comment"
+	save_projs_soc360_mza "$comment" $changed
 
 	echo "
 		end all 

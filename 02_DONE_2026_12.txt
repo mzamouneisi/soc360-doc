@@ -1597,3 +1597,96 @@ est ce normal ?
    (`sdsoc360`, qui ne traite désormais que les dépôts modifiés).
 
 Aucune modification de code nécessaire.
+
+### 2026-12-10 15:47:46 — sdsoc360 : check « dépôt modifié ? » dès le début
+
+**Tâche**
+```
+commande sdsoc360
+
+faire en sorte qu'on ne peut rien deployer si un repo n'a pas été modifié
+
+faire le check tout au debut comme avant.
+```
+
+**Implémentation** (`soc360-doc/_env.sh`)
+- `sdsoc360` calcule `getProjsSoc360Modified` **tout au début**, avant toute sauvegarde.
+  - Si aucun dépôt n'est modifié : message « aucun dépôt modifié, rien à sauvegarder ni
+    déployer » et arrêt immédiat (aucun commit, aucun déploiement).
+  - Sinon, la liste des dépôts modifiés est passée explicitement à
+    `save_projs_soc360`, `deploy_projs_soc360`, `save_projs_soc360_bitbucket` et
+    `save_projs_soc360_mza` : les dépôts non modifiés ne sont jamais commités ni déployés.
+- Le test « juste avant le commit » de `save_projs_soc360` est conservé (pas de commit vide)
+  ainsi que la suppression de `xargs` ; les miroirs ne traitent que back/front modifiés.
+
+**Tests exécutés**
+- `bash -n soc360-doc/_env.sh` : OK.
+- Test à blanc (fonctions de save/deploy/miroirs surchargées, aucun effet réel) :
+  - aucun dépôt modifié → seul le message, aucun appel save/deploy/miroir ;
+  - `soc360-back-java` + `soc360-doc` modifiés → save/deploy/miroirs reçoivent uniquement
+    ces deux dépôts.
+- Pas de changement backend/Flyway.
+
+### 2026-12-10 16:05:58 — Stripe Checkout : URLs de retour en double slash
+
+**Tâche**
+Log Stripe collé dans `01_TODO_01` (dashboard → Workbench, requête
+`POST /v1/payment_pages/cs_test_a0Z…/confirm`, état 200, 14:54:32 UTC) + JSON de la session.
+Le TODO ne contenait pas de consigne explicite ; analyse du log. JSON complet non recopié ici
+(contient des jetons/session sensibles).
+
+**Analyse du log**
+- Session `cs_test_a0ZBVo36CE4eU46vQ1GjGZRYKO6ZH3KwWbJUm2cLyggWEFkABcjFPO7b8e`,
+  `status=complete`, `payment_status=paid`, `state=succeeded`, montant `50` (0,50 €), EUR.
+- `client_reference_id = "3:1"` → socId 3, 1 mois. Paiement par Stripe Link.
+- **Défaut relevé** : `success_url` et `cancel_url` contiennent un **double slash** :
+  `https://mzamouneisi.github.io/soc360-front-react//facturation?...`
+  (car `FRONTEND_URL` se termine par `/` et le backend ajoute `/facturation`).
+
+**Implémentation** (`StripeCheckoutService.java`)
+- Nouvelle méthode `normalizeBaseUrl(url)` : supprime le(s) slash(s) final(aux).
+- `success_url` / `cancel_url` construits à partir de cette base → plus de `//facturation`.
+- Aucun changement de schéma/migration.
+
+**Tests exécutés**
+- Backend `mvn test` : **0 échec** (dont `StripeCheckoutServiceTest` : 4 tests OK, avec
+  `normalizeBaseUrl` : slash final, doubles slashs, null, chaîne d'espaces).
+- Frontend/DB non modifiés.
+
+### 2026-12-10 16:43:23 — Paiement Stripe réussi mais absent de la liste / aucun email
+
+**Tâche**
+```
+https://mzamouneisi.github.io/soc360-front-react/facturation
+j'ai enregistré ma carte / sélectionné 1 mois / cliqué "Payer par CB"
+→ page Stripe Checkout, paiement OK (2 fois).
+mais je ne vois rien sur la liste des paiements, ni reçu par mail.
+```
+
+**Diagnostic**
+- Base **DEV** : table `payment` **vide**, aucune ligne pour le `stripe_session_id`
+  `cs_test_a0e2…`. Donc la confirmation n'est jamais enregistrée.
+- `payment_config` : `real_payment_enabled=true`, `billing_enabled=true`, secrets présents.
+  `card_webhook_secret` en clair (`whsec…`, 38 car.) → l'absence de `PAYMENT_SECRET_KEY` dans le
+  conteneur n'est pas la cause ici (anciennes valeurs en clair = déchiffrement transparent).
+- Session Stripe `cs_test_a0e2…` : `status=complete`, `payment_status=paid`,
+  `amount_total=50`, `client_reference_id=3:1`, `metadata={socId:3, months:1}`.
+- **Cause racine** : l'endpoint webhook Stripe `we_1UkoHR…` est `enabled` et pointe bien sur
+  `…/api/public/stripe/webhook`, mais ses `enabled_events` ne contenaient que les événements
+  `three_d_secure.authentication.*` — **pas `checkout.session.completed`**. Stripe n'appelait
+  donc jamais le backend → aucun paiement enregistré ni email.
+
+**Correction (configuration Stripe, test mode)**
+- Mise à jour de l'endpoint `we_1UkoHR24qXDJNWohqedtP44Y` via l'API Stripe :
+  ajout de `checkout.session.completed` aux événements écoutés (les 7 `three_d_secure.*`
+  existants sont conservés). Vérifié : `has checkout.session.completed: True`, `status=enabled`.
+
+**Suite**
+- Un **nouveau** test de paiement doit maintenant apparaître dans la liste et déclencher l'email.
+- Les 2 paiements passés (sessions `cs_test_a0ZB…` et `cs_test_a0e2…`) ne seront pas rejoués
+  automatiquement (pour éviter emails/abonnements non sollicités) : possibilité de « Resend »
+  l'événement depuis le Dashboard Stripe (Events) ou de le rejouer si demandé.
+- Rappel : définir `PAYMENT_SECRET_KEY` sur le conteneur DEV pour activer le chiffrement au repos
+  des secrets (indépendant de ce bug).
+
+Aucune modification de code/schéma pour cette tâche ; pas de test automatisé applicable.
