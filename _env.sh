@@ -12,8 +12,59 @@ function getProjsSoc360Dev() {
 	echo "soc360-doc soc360-front-react soc360-back-java"
 }
 
+# Renvoie 0 si le dépôt a des changements locaux (fichiers) ou des commits non poussés.
+# core.fileMode=false ignore les changements de mode seuls (bruit Windows).
+function soc360_proj_modified() {
+	local dir="$1"
+	[ -d "$dir/.git" ] || return 1
+	( cd "$dir" || return 1
+		if [ -n "$(git -c core.fileMode=false status --porcelain 2>/dev/null)" ]; then
+			exit 0
+		fi
+		if git rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1 \
+			&& [ -n "$(git log --oneline '@{u}..HEAD' 2>/dev/null)" ]; then
+			exit 0
+		fi
+		exit 1
+	)
+}
+
+# Replie une liste de projets (chaîne) : supprime les espaces superflus sans xargs.
+function soc360_trim() {
+	local s="$*"
+	s="${s#"${s%%[![:space:]]*}"}"
+	s="${s%"${s##*[![:space:]]}"}"
+	echo "$s"
+}
+
+# Liste (séparée par des espaces) des projets soc360 réellement modifiés.
+function getProjsSoc360Modified() {
+	local modified=""
+	for p in $(getProjsSoc360Dev); do
+		if [ -d "$DIR_SOC360/$p" ] && soc360_proj_modified "$DIR_SOC360/$p"; then
+			modified="$modified $p"
+		fi
+	done
+	soc360_trim "$modified"
+}
+
+# Projets pour le déploiement/miroirs : ceux réellement sauvegardés si
+# save_projs_soc360 a tourné, sinon les projets modifiés.
+function getProjsSoc360Saved() {
+	if [ "${SOC360_SAVE_RAN:-}" = "1" ]; then
+		echo "${SOC360_SAVED_PROJS:-}"
+	else
+		getProjsSoc360Modified
+	fi
+}
+
+# Sauvegarde (commit + push) : le test « modifié » est fait JUSTE AVANT le commit,
+# après `git add`. Seuls les dépôts avec de vrais changements sont committés/poussés.
+# Le front est toujours modifié (majLastCommitFrontReact met à jour la date du last commit).
 function save_projs_soc360(){
-	local comment=$*
+	local comment=$1
+	shift || true
+	local projs="$*"
 	[ "$comment" == "" ] && { 
 		comment="save $(date_now.sh)" 
 		echo "comment is empty, use : $comment
@@ -21,22 +72,67 @@ function save_projs_soc360(){
 		"
 		read zz 
 	}
-	cd $DIR_SOC360
-	local projs=$(getProjsSoc360Dev)
+	cd $DIR_SOC360 || return 1
+	[ -z "$projs" ] && projs=$(getProjsSoc360Dev)
 
-	save_projs -m "$comment" $projs
+	SOC360_SAVE_RAN=1
+	SOC360_SAVED_PROJS=""
+	local date_deb=$(date_now.sh)
+	for p in $projs; do
+		[ -d "$p" ] || {
+			echo "
+			$p IS NOT DIR !!!
+			====================================
+			"
+			continue
+		}
+		(
+			cd "$p" || exit 1
+			pwd
+			majLastCommitFrontReact
+			git add .
+			if git diff --cached --quiet; then
+				echo "save_projs_soc360 : aucun changement à committer : $p"
+				exit 3
+			fi
+			git commit -m "$comment" || exit 5
+			git push || exit 4
+			exit 0
+		)
+		[ $? -eq 0 ] && SOC360_SAVED_PROJS="$SOC360_SAVED_PROJS $p"
+	done
+	SOC360_SAVED_PROJS=$(soc360_trim "$SOC360_SAVED_PROJS")
+	export SOC360_SAVE_RAN SOC360_SAVED_PROJS
 
-  }
+	if [ -z "$SOC360_SAVED_PROJS" ]; then
+		echo "save_projs_soc360 : aucun dépôt modifié, rien à sauvegarder."
+	else
+		echo "save_projs_soc360 : dépôts sauvegardés : $SOC360_SAVED_PROJS"
+	fi
+	local date_fin=$(date_now.sh)
+	echo "
+		save_projs_soc360 : ${SOC360_SAVED_PROJS:-<aucun>}
+		$date_deb
+		$date_fin
+	"
+}
 
+# Déploie uniquement les projets réellement sauvegardés (ou fournis / modifiés).
 function deploy_projs_soc360() {
-	cd $DIR_SOC360
-	local projs=$(getProjsSoc360Dev)
+	cd $DIR_SOC360 || return 1
+	local projs="$*"
+	[ -z "$projs" ] && projs=$(getProjsSoc360Saved)
+	if [ -z "$projs" ]; then
+		echo "deploy_projs_soc360 : aucun dépôt sauvegardé/modifié, rien à déployer."
+		return 0
+	fi
+	echo "deploy_projs_soc360 : dépôts à déployer : $projs"
 	for p in $projs; do 
 		[ -d "$p" ] && {
-			cd "$p"
+			cd "$p" || continue
 			pwd 
 			deploy_proj
-			cd -
+			cd - >/dev/null
 		} || {
 			echo "
 			$p IS NOT DIR !!!
@@ -48,7 +144,9 @@ function deploy_projs_soc360() {
 
 
 function save_projs_soc360_mza() {
-	local comment=$*
+	local comment=$1
+	shift || true
+	local projs="$*"
 	[ "$comment" == "" ] && { 
 		comment="save $(date_now.sh)" 
 		echo "comment is empty, use : $comment
@@ -61,35 +159,44 @@ function save_projs_soc360_mza() {
 	GIT_DIR=~/github/eisi/soc360
 	local GIT_DIST=~/github/mza/soc360
 
-	log "
-		copy to mza : 
-	"
-
-	copy_rsync "$GIT_DIR/soc360-back-java/" "$GIT_DIST/soc360-back-java/"
-
-	copy_rsync "$GIT_DIR/soc360-front-react/" "$GIT_DIST/soc360-front-react/"
-
-	pwd 
-
-	log "
-		commit proj mza java ...
-	"
-
-	cd "$GIT_DIST/soc360-back-java/"
-	pwd 
-	git add .
-	git commit -m "$comment" || true
-	git push
+	# Mirroir mza : uniquement back + front, et seulement s'ils sont modifiés.
+	if [ -z "$projs" ]; then
+		projs=$(getProjsSoc360Saved)
+	else
+		local filtered=""
+		for p in $projs; do
+			case "$p" in
+				soc360-back-java|soc360-front-react) filtered="$filtered $p" ;;
+			esac
+		done
+		projs=$(soc360_trim "$filtered")
+	fi
+	if [ -z "$projs" ]; then
+		log "mza : aucun dépôt back/front sauvegardé/modifié, rien à sauvegarder."
+		return 0
+	fi
 
 	log "
-		commit proj mza react ...
+		copy to mza : $projs
 	"
 
-	cd "$GIT_DIST/soc360-front-react/"
-	pwd 
-	git add .
-	git commit -m "$comment" || true
-	git push
+	for p in $projs; do
+		[ -d "$GIT_DIR/$p" ] && [ -d "$GIT_DIST/$p" ] || continue
+		copy_rsync "$GIT_DIR/$p/" "$GIT_DIST/$p/"
+		log "
+			commit proj mza : $p ...
+		"
+		(
+			cd "$GIT_DIST/$p" || exit 1
+			pwd 
+			git add .
+			if git diff --cached --quiet; then
+				log "mza : aucun changement dans $p."
+			else
+				git commit -m "$comment" && git push
+			fi
+		)
+	done
 
 	cd $GIT_DIR
 
@@ -97,7 +204,9 @@ function save_projs_soc360_mza() {
 
 
 function save_projs_soc360_bitbucket() {
-	local comment=$*
+	local comment=$1
+	shift || true
+	local projs="$*"
 	[ "$comment" == "" ] && { 
 		comment="save $(date_now.sh)" 
 		echo "comment is empty, use : $comment
@@ -110,35 +219,44 @@ function save_projs_soc360_bitbucket() {
 	GIT_DIR=~/github/eisi/soc360
 	BITBUCKET_DIR=~/bitbucket/soc360
 
-	log "
-		copy to bitbucket : 
-	"
-
-	copy_rsync "$GIT_DIR/soc360-back-java/" "$BITBUCKET_DIR/soc360-back-java/"
-
-	copy_rsync "$GIT_DIR/soc360-front-react/" "$BITBUCKET_DIR/soc360-front-react/"
-
-	pwd 
-
-	log "
-		commit proj bitbucket java ...
-	"
-
-	cd "$BITBUCKET_DIR/soc360-back-java/"
-	pwd 
-	git add .
-	git commit -m "$comment" || true
-	git push
+	# Mirroir bitbucket : uniquement back + front, et seulement s'ils sont modifiés.
+	if [ -z "$projs" ]; then
+		projs=$(getProjsSoc360Saved)
+	else
+		local filtered=""
+		for p in $projs; do
+			case "$p" in
+				soc360-back-java|soc360-front-react) filtered="$filtered $p" ;;
+			esac
+		done
+		projs=$(soc360_trim "$filtered")
+	fi
+	if [ -z "$projs" ]; then
+		log "bitbucket : aucun dépôt back/front sauvegardé/modifié, rien à sauvegarder."
+		return 0
+	fi
 
 	log "
-		commit proj bitbucket react ...
+		copy to bitbucket : $projs
 	"
 
-	cd "$BITBUCKET_DIR/soc360-front-react/"
-	pwd 
-	git add .
-	git commit -m "$comment" || true
-	git push
+	for p in $projs; do
+		[ -d "$GIT_DIR/$p" ] && [ -d "$BITBUCKET_DIR/$p" ] || continue
+		copy_rsync "$GIT_DIR/$p/" "$BITBUCKET_DIR/$p/"
+		log "
+			commit proj bitbucket : $p ...
+		"
+		(
+			cd "$BITBUCKET_DIR/$p" || exit 1
+			pwd 
+			git add .
+			if git diff --cached --quiet; then
+				log "bitbucket : aucun changement dans $p."
+			else
+				git commit -m "$comment" && git push
+			fi
+		)
+	done
 
 	cd $GIT_DIR
 
@@ -154,7 +272,13 @@ function sdsoc360() {
 		read zz
 
 	}
-	save_projs_soc360 "$comment" && deploy_projs_soc360
+	# Le test « modifié » est fait projet par projet juste avant le commit.
+	# save_projs_soc360 remplit SOC360_SAVED_PROJS, utilisé par le déploiement et les miroirs.
+	SOC360_SAVE_RAN=""
+	SOC360_SAVED_PROJS=""
+
+	save_projs_soc360 "$comment"
+	deploy_projs_soc360
 
 	echo "
 		end minimal of : $0 $* 

@@ -1462,3 +1462,107 @@ corriger le deploiement du front :
 - Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
 - Frontend `npm.cmd run build` : OK (tsc + vite).
 - Backend inchangé.
+
+### 2026-12-10 12:15:05 — Déploiement front : erreur Billing résiduelle (`reading 'type'`)
+
+**Tâche**
+```
+corriger le deploiement du frontend :
+
+stderr | src/pages/Billing.test.tsx > ... exige un prix unitaire strictement positif
+TypeError: Cannot read properties of undefined (reading 'type')
+    at src/pages/Billing.tsx:115:51
+```
+
+**Cause**
+- Le premier correctif ne couvrait que le `useMemo` du tableau de bord. Le `useMemo` des
+  **revenus** (`Billing.tsx:115`) filtrait un élément `undefined` de `data` sans garde
+  (`d.type`, `d.issueDate`), d'où le `TypeError` restant.
+
+**Implémentation** (`src/pages/Billing.tsx`)
+- `revenue` : filtrage préalable des entrées vides (type guard) + accès optionnels
+  (`d?.type`, `d?.issueDate`).
+- `filtered` : garde `if (!d) return false` et `d.issueDate?.startsWith(...)`.
+- Mise à jour de liste : `prev.filter((d) => d?.id !== doc.id)`.
+- Aucun changement de backend, de schéma ni de logique métier.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, plus aucun
+  `TypeError: Cannot read properties of undefined (reading 'type')` dans la sortie.
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
+
+### 2026-12-10 12:27:43 — Scripts sdsoc360 : ne sauvegarder/déployer que les dépôts modifiés
+
+**Tâche**
+```
+voici la commande de save et deploiement du code soc360, que je vais taper :
+sdsoc360 soc-100 facturation stripe4
+...
+changer les scripts afin qu'on ne sauve ni deploie un repo s'il n'a pas été modifié.
+actuellement, une partie du code est dans soc360-doc/_env.sh
+```
+
+**Implémentation** (`soc360-doc/_env.sh`)
+- Nouveaux helpers :
+  - `soc360_proj_modified <dir>` : vrai si `git status --porcelain` non vide
+    (`core.fileMode=false` pour ignorer le bruit de mode Windows) **ou** s'il existe des
+    commits non poussés (`@{u}..HEAD`).
+  - `getProjsSoc360Modified` : liste les projets de `getProjsSoc360Dev` réellement modifiés.
+- `save_projs_soc360` et `deploy_projs_soc360` : acceptent une liste explicite de projets ;
+  sans liste, ils utilisent les seuls projets modifiés. Si aucun n'est modifié, ils
+  affichent « aucun dépôt modifié » et ne font rien.
+- `sdsoc360` : calcule **une seule fois** la liste des dépôts modifiés (avant le commit) puis
+  la passe à la sauvegarde, au déploiement, au miroir bitbucket et au miroir mza. Le backend
+  (ou tout dépôt non modifié) n'est donc ni commité ni déployé.
+- `save_projs_soc360_bitbucket` / `save_projs_soc360_mza` : ne recopient/committent/poussent
+  que `soc360-back-java` / `soc360-front-react` s'ils sont modifiés ; commit/push seulement si
+  le miroir a réellement des changements.
+
+**Tests exécutés**
+- `bash -n soc360-doc/_env.sh` : syntaxe OK.
+- Test à blanc (helpers surchargés, sans commit/push) :
+  - dépôts cleans → « aucun dépôt modifié, rien à sauvegarder/déployer » ;
+  - dépôt modifié → `save_projs`/`deploy_proj` reçoivent bien ce seul dépôt.
+- Détection réelle : `soc360-doc` et `soc360-front-react` modifiés, `soc360-back-java` clean
+  → seuls doc + front seront sauvés/déployés au prochain `sdsoc360`.
+- Pas de changement backend/Flyway.
+
+### 2026-12-10 12:39:30 — Scripts sdsoc360 : fin de `xargs` et test « modifié » juste avant le commit
+
+**Tâche**
+```
+d'abord corriger ca :
+sdsoc360 soc-100 facturation stripe4
+xargs: command too long
+sdsoc360 : aucun dépôt modifié, rien à sauvegarder ni déployer.
+
+--------
+
+ensuite modifier les scripts afin de tester si le repo a été modifié juste avant le commit.
+car le front est toujours modifié, au moins pour mettre à jour la date du "last commit".
+```
+
+**Implémentation** (`soc360-doc/_env.sh`)
+- **Correction `xargs: command too long`** : suppression de tous les `xargs` ; nouveau helper
+  `soc360_trim` (repliage de liste en bash pur) pour `getProjsSoc360Modified` et les miroirs.
+- **Test « modifié » juste avant le commit** : `save_projs_soc360` ne délègue plus à
+  `save_projs` ; elle boucle projet par projet et, après `majLastCommitFrontReact` + `git add .`,
+  teste `git diff --cached --quiet` **juste avant** `git commit`. Un dépôt sans changement est
+  ignoré (pas de commit/push) ; commit/push seulement s'il y a du contenu indexé.
+- Le front reste toujours concerné : `majLastCommitFrontReact` met à jour la date du dernier
+  commit, ce qui produit un changement indexé (comportement attendu).
+- `sdsoc360` ne pré-calcule plus la liste : elle laisse `save_projs_soc360` remplir
+  `SOC360_SAVED_PROJS` (dépôts réellement committés), puis `deploy_projs_soc360` et les miroirs
+  bitbucket/mza utilisent cette liste via `getProjsSoc360Saved` (repli sur les dépôts modifiés
+  si un déploiement est lancé seul).
+- Miroirs : `projs=$(soc360_trim "$filtered")` au lieu de `xargs`.
+
+**Tests exécutés**
+- `bash -n soc360-doc/_env.sh` : syntaxe OK.
+- Test réel sur deux dépôts Git temporaires (avec remotes locaux) :
+  - `p1` clean → « aucun changement à committer », log inchangé (pas de commit), pas déployé ;
+  - `p2` modifié → commit + push, `SOC360_SAVED_PROJS=p2`, seul `p2` déployé.
+- Détection réelle sans `xargs` : `[soc360-doc soc360-front-react]`, backend clean.
+- Pas de changement backend/Flyway.
