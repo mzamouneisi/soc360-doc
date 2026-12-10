@@ -1566,3 +1566,34 @@ car le front est toujours modifié, au moins pour mettre à jour la date du "las
   - `p2` modifié → commit + push, `SOC360_SAVED_PROJS=p2`, seul `p2` déployé.
 - Détection réelle sans `xargs` : `[soc360-doc soc360-front-react]`, backend clean.
 - Pas de changement backend/Flyway.
+
+### 2026-12-10 12:56:10 — « Prix Ponctuel » en local mais « Prix mensuel » sur le site public (explication)
+
+**Question**
+```
+page parametres-paiement :
+en local j'ai un label : Prix Ponctuel
+alors que sur https://mzamouneisi.github.io/soc360-front-react/parametres-paiement
+j'ai l'ancien : Prix mensuel
+est ce normal ?
+```
+
+**Réponse : oui, c'est normal (pas un bug de code).**
+- Le site public `https://mzamouneisi.github.io/soc360-front-react` appelle le backend **Azure DEV**
+  (`VITE_API_BASE_URL` de `.env.production`), pas le backend local.
+- Les libellés de l'IHM viennent d'abord des traductions **chargées depuis la base** via
+  `/api/public/i18n` (`remoteMessages` prioritaire sur le repli `messages.ts`).
+- Vérification en direct du backend DEV :
+  `GET /api/public/i18n?lang=fr` →
+  - `PaymentSettings.monthlyPrice` = **« Prix mensuel »**
+  - `PaymentSettings.prices` = `null`, `PaymentSettings.priceHint` = `null`
+  → les migrations Flyway `V273`, `V274`, `V275` **ne sont pas encore appliquées** sur la base DEV.
+- En local, le backend a appliqué ces migrations → la base contient « Prix Ponctuel ».
+
+**Pour corriger (déploiement, pas de code)**
+1. Redéployer / redémarrer le **backend DEV** (Azure Container App) pour qu'il applique
+   Flyway `V272`→`V275`.
+2. (Optionnel) Redéployer le front pour publier aussi les derniers changements
+   (`sdsoc360`, qui ne traite désormais que les dépôts modifiés).
+
+Aucune modification de code nécessaire.
