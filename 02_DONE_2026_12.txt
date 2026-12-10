@@ -1395,3 +1395,38 @@ changer le code en conséquence.
 **Tests exécutés**
 - Backend `mvn test` : **916 tests, 0 échec** (migration V275 valide).
 - Frontend `npm.cmd run lint` OK ; `npm.cmd test` : 70 fichiers / **636 tests OK** ; `npm.cmd run build` OK.
+
+### 2026-12-10 11:52:19 — Déploiement front : erreurs de test corrigées et lint des artefacts ignoré
+
+**Tâche**
+```
+corriger le deploiement du front :
+
+Found 2439 warnings and 0 errors.
+...
+TypeError: __vite_ssr_import_3__.socsApi.logoUrl is not a function
+  at src/components/SocLogoField.tsx:53
+...
+TypeError: Cannot read properties of undefined (reading 'type')
+  at src/pages/Billing.tsx:98
+```
+
+**Implémentation**
+- `Settings.test.tsx` : le mock de `../api/socs` ne fournissait pas `logoUrl` (ni `removeLogo`),
+  d'où l'erreur `socsApi.logoUrl is not a function` dans `SocLogoField` quand `hasLogo` est vrai.
+  Ajout de `logoUrl` (résout `blob:logo`) et `removeLogo` au mock.
+- `Billing.tsx` : le tableau de bord filtrait `data` en supposant chaque élément défini
+  (`d.type`), d'où `Cannot read properties of undefined`. Filtrage préalable des entrées
+  vides (type guard) et accès optionnels (`d?.type`, `d?.status`, `d?.totalTtc`).
+- `.oxlintrc.json` : ajout de `ignorePatterns` (`docs/**`, `dist/**`, `dist-azure/**`,
+  `dist-prod/**`, `coverage/**`, `node_modules/**`) pour ne plus linter les artefacts de build :
+  le lint du déploiement passe de ~2439 warnings (dont le bundle `docs/`) à 24 warnings source,
+  0 erreur.
+- Aucun changement de backend, de schéma ni de logique métier.
+
+**Tests exécutés**
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, plus aucune erreur
+  `logoUrl`/`reading 'type'` dans la sortie.
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
