@@ -1430,3 +1430,35 @@ TypeError: Cannot read properties of undefined (reading 'type')
   `logoUrl`/`reading 'type'` dans la sortie.
 - Frontend `npm.cmd run build` : OK (tsc + vite).
 - Backend inchangé.
+
+### 2026-12-10 12:07:53 — Déploiement front : correction `kill EPERM` du pool Vitest (Windows)
+
+**Tâche**
+```
+corriger le deploiement du front :
+
+[vitest-pool]: Failed to terminate forks worker for test files ... Error: kill EPERM
+    errno: -4048,
+    code: 'EPERM',
+    syscall: 'kill'
+```
+
+**Cause**
+- Sur Windows, Vitest (pool `forks` par défaut) échoue parfois à terminer ses processus
+  workers (`child.kill()` → `EPERM -4048`), ce qui fait échouer le `npm test` du script
+  `deploy_front_to_gh_pages.sh` (`set -e`).
+
+**Implémentation**
+- `vite.config.ts` : pool de tests passé de `forks` à **`threads`** (workers en threads,
+  plus de processus enfants à tuer → plus d'`EPERM`).
+- `process.env.TZ = 'UTC'` défini au chargement de la config : le pool `threads` n'appliquait
+  plus `test.env.TZ` assez tôt, ce qui décalait les dates/heures des tests de fuseau ; ce
+  réglage rétablit un fuseau déterministe.
+- Aucune modification du backend ni du code applicatif.
+
+**Tests exécutés**
+- Frontend `npm.cmd test` : 70 fichiers / **636 tests OK**, aucune erreur
+  `Failed to terminate forks worker`/`EPERM`.
+- Frontend `npm.cmd run lint` : 0 erreur (24 warnings source).
+- Frontend `npm.cmd run build` : OK (tsc + vite).
+- Backend inchangé.
