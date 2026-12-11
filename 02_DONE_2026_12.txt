@@ -1741,3 +1741,110 @@ Durée
   l'état true/false ; migration V276/V277 valide).
 - Frontend : `npm.cmd run lint` 0 erreur (24 warnings) ; `npm.cmd test` 70 fichiers /
   **636 tests OK** ; `npm.cmd run build` OK.
+
+### 2026-12-11 18:32:18 — Panneau de test facturation intégré + renouvellement simulé chaque minute
+
+**Tâche**
+```
+facturation
+mettre le panel de test à l'interieur du card "Abonnement" , aligné à droite.
+la liste "interval de test" doit etre editable par responsable_soc
+elle doit contenir "Jour" , "minute" si possible
+lorsque je simule un renouvellement auto tte les mn, je dois voir dans la liste des paiements
+le paiement en question, ainsi que dans mes mails.
+je dois pouvoir ensuite arreter le renouvellement auto.
+```
+
+**IHM** (`Facturation.tsx`)
+- Le panneau de test est déplacé **à l'intérieur de la card « Abonnement »**, en colonne
+  **à droite** (`lg:flex-row`, `lg:w-80`), plus de panneau flottant.
+- Liste « Intervalle de test » **éditable par RESPONSIBLE_SOC** (plus seulement admin) et
+  options : **Jour**, Semaine, Mois, Année, **Minute (simulée)**.
+- Message d'aide quand `minute` est sélectionné (renouvellement simulé chaque minute ;
+  décocher Renouvellement AUTO pour arrêter).
+
+**Backend**
+- Migration `V279` : `payment_config.test_panel_enabled` (défaut true) +
+  `stripe_test_interval`.
+- Migrations `V280`/`V281` : traductions fr/en/ar (panneau, options, aide minute).
+- Endpoints : `/subscription-billing/test/panel` (admin), `/test/interval`
+  (admin **et** RESPONSIBLE_SOC, valeurs day/week/month/year/minute), `/test/renewal`.
+- `PaymentOptionsDto`/`PaymentConfigDto` exposent `testPanelEnabled` et
+  `stripeTestInterval` ; `SocDtos.SubscriptionDto` expose `renewalMonths` et
+  `stripeSubscriptionId`.
+- Nouveau job `simulateMinuteRenewals()` (`@Scheduled` toutes les 60 s) : si l'intervalle de
+  test vaut **`minute`**, crée un renouvellement simulé (paiement + prolongation + email)
+  pour chaque souscription `autoRenew=true` **sans** abonnement Stripe réel. Décocher
+  Renouvellement AUTO arrête la simulation.
+- `StripeCheckoutService.recurringInterval` : `minute` n'est pas un intervalle Stripe valide
+  → repli sur `month` ; `minute` sert uniquement au simulateur local.
+- Refactor : `simulateRenewalFor` partagé par l'endpoint manuel et le job.
+
+**Tests exécutés**
+- Backend `mvn test` : **926 tests, 0 échec** (intervalle `minute` accepté, job minute crée un
+  paiement, aucun paiement hors mode minute).
+- Frontend : `npm.cmd run lint` 0 erreur (24 warnings) ; `npm.cmd test` 70 fichiers /
+  **636 tests OK** ; `npm.cmd run build` OK.
+
+**À déployer** : backend (V279/V280/V281 + code) et frontend. Utilisation : card Abonnement →
+panneau à droite → intervalle **Minute (simulée)** → cocher Renouvellement AUTO →
+un paiement + email par minute ; décocher pour arrêter.
+
+### 2026-12-11 22:00:57 — Panneau de test : case Renouvellement AUTO + rafraîchissement minute
+
+**Tâche**
+```
+panel Test facturation
+dupliquer la case a cocher "Renouvellement AUTO" dans ce panel afin qu'elle soit utilisée
+plus facilement dans ce panel.
+lorsqu'on click sur "Simuler un renouvellement", l'appli doit rafraichir les données de cet
+ecran toutes les mn, afin qu'on voit les données changer
+```
+
+**Implémentation** (`Facturation.tsx`)
+- Case **Renouvellement AUTO** dupliquée **dans le panneau de test** (ids suffixés
+  `Facturation.renouvellement.auto.2` / `...auto.input` pour éviter les doublons d'id) ;
+  elle appelle le même `toggleAutoRenew`.
+- Bouton **Simuler un renouvellement** : après succès, démarre un **rafraîchissement
+  automatique toutes les 60 s** (`setInterval(reload, 60000)`), avec indicateur
+  « Rafraîchissement automatique chaque minute ».
+- Décocher Renouvellement AUTO **arrête** le rafraîchissement (et donc les renouvellements
+  simulés). Nettoyage du timer au démontage.
+- i18n : migration `V282` + repli `messages.ts` (fr/en/ar) pour le libellé de rafraîchissement.
+
+**Tests exécutés**
+- Backend `mvn test` : **926 tests, 0 échec** (migration V282 valide).
+- Frontend : `npm.cmd run lint` 0 erreur (24 warnings) ; `npm.cmd test` 70 fichiers /
+  **636 tests OK** ; `npm.cmd run build` OK.
+
+### 2026-12-11 23:34:17 — Simulateur minute : durée/échéance dans l'email et le PDF
+
+**Tâche**
+```
+j'ai une simul auto renouvellement de chaque mn
+j'ai reçu ce mail : ... paiement de 1.00 EUR pour 1 mois (CARD). Facture ... Nouvelle échéance : 2030-08-08
+c'est marqué 1 mois au lieu de 1 mn
+la nouvelle échéance doit aussi s'adapter à la durée.
+corriger éventuellement dans la facture pdf.
+```
+
+**Cause**
+- Le renouvellement simulé « minute » réutilisait la logique « mois » :
+  `periodMonths=1` → email/PDF « 1 mois », et l'échéance était prolongée de mois en mois
+  (d'où 2030).
+
+**Implémentation**
+- Migration `V283` : `payment.period_unit` (`MONTH` par défaut / `MINUTE`).
+- `Payment.periodUnit` (défaut MONTH).
+- `simulateRenewalFor` : si l'intervalle de test vaut `minute`, le paiement est enregistré en
+  `MINUTE` (1 unité) et l'échéance de la souscription est ramenée au jour courant (le modèle
+  d'échéance est en jours) au lieu d'ajouter des mois.
+- `formatPeriod(payment)` : « 1 minute » / « N mois » → utilisé dans l'email **et** le PDF.
+- `formatNextDue(subscription, payment)` : pour une minute, affiche l'horodatage
+  `maintenant + 1 minute` (jj/mm/aaaa hh:mm) ; sinon la date d'échéance.
+- Aucun changement frontend.
+
+**Tests exécutés**
+- Backend `mvn test` : **926 tests, 0 échec** (renouvellement minute : `periodUnit=MINUTE`,
+  échéance = jour courant, email contenant « 1 minute » et pas « 1 mois »).
+- Frontend non modifié.
