@@ -1690,3 +1690,54 @@ mais je ne vois rien sur la liste des paiements, ni reçu par mail.
   des secrets (indépendant de ce bug).
 
 Aucune modification de code/schéma pour cette tâche ; pas de test automatisé applicable.
+
+### 2026-12-11 09:47:39 — Facture abonnement : titre, infos, email multiligne et carte « Payer l'abonnement »
+
+**Tâche**
+```
+facturation — texte de la facture :
+Modifier le titre "FACTURE D'ABONNEMENT" : FACTURE D'ABONNEMENT CHEZ SOC360
+Ajouter éventuellement d'autres infos classiques.
+
+Mise en forme du mail reçu (actuellement sur une seule ligne) : passer le message
+"Bonjour, ... Facture : ... Nouvelle échéance : ... Soc360 ..." en plusieurs lignes.
+
+sur la card "Payer l'abonnement" :
+Abonnement :
+Actuel : <...> depuis <...>
+Payer / Changer Abonnement :
+Durée
+<liste>  btn_Payer_CB btn_Payer_PayPal    [x] Renouvellement AUTO
+```
+
+**Implémentation — backend**
+- Facture PDF (`SubscriptionBillingService.invoicePdf`) : titre
+  **« FACTURE D'ABONNEMENT CHEZ SOC360 »** ; ajout de l'adresse de la société
+  (rue / code postal + ville / pays) sous le SIRET.
+- Email de paiement (`sendPaymentEmail`) : `EmailService` envoie le corps en **HTML**
+  (`setText(..., true)`), donc les `\n` étaient ignorés. Corps reconstruit avec `<br>` pour
+  obtenir le rendu multiligne demandé (Bonjour / confirmation / Facture / Nouvelle échéance /
+  signature).
+- Renouvellement AUTO : migration `V276` (`subscription.auto_renew`), champ `Subscription.autoRenew`,
+  exposé dans `SocDtos.SubscriptionDto`, endpoint
+  `POST /api/subscription-billing/auto-renew?enabled=…&socId=…`
+  (`SubscriptionBillingService.setAutoRenew`, isolation `effectiveSocId`/`requireSocAccess`).
+  Limite : le drapeau est enregistré et affiché ; le **débit automatique** réel n'est pas
+  implémenté (nécessiterait des abonnements Stripe récurrents, hors périmètre).
+- i18n : migration `V277` (`Facturation.actuel`, `depuis`, `payer.changer`,
+  `renouvellement.auto`).
+
+**Implémentation — frontend** (`Facturation.tsx`)
+- Carte « Payer l'abonnement » réorganisée :
+  - titre **Abonnement** ;
+  - **Actuel : <plan> depuis <date de début>** ;
+  - sous-titre **Payer / Changer Abonnement** ;
+  - **Durée** (liste 1/3/6/12 mois) + boutons CB / PayPal + case **Renouvellement AUTO**
+    (cochée selon `subscription.autoRenew`, bascule via l'API puis rechargement).
+- Types/API : `SubscriptionDto.autoRenew`, `subscriptionBillingApi.setAutoRenew`.
+
+**Tests exécutés**
+- Backend `mvn test` : **909 tests, 0 échec** (email contient `<br>` ; `setAutoRenew` persiste
+  l'état true/false ; migration V276/V277 valide).
+- Frontend : `npm.cmd run lint` 0 erreur (24 warnings) ; `npm.cmd test` 70 fichiers /
+  **636 tests OK** ; `npm.cmd run build` OK.
