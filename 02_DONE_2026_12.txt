@@ -1848,3 +1848,55 @@ corriger éventuellement dans la facture pdf.
 - Backend `mvn test` : **926 tests, 0 échec** (renouvellement minute : `periodUnit=MINUTE`,
   échéance = jour courant, email contenant « 1 minute » et pas « 1 mois »).
 - Frontend non modifié.
+
+
+### 2026-12-14 15:43:18 — Documentation globale, tests unitaires backend et scénarios Playwright SOC360
+
+**Tâche**
+```
+completer au max : 
+- la documentation : doc_soc360.docx : supprimer les autres doc qui vont exister dans le document global doc_soc360.docx .
+- les tests unitaires , surtout backend 
+- les tests playright : generer tous les scenarios possible pour soc360, dans ~/bitbucket/eisi-tests-fonc-playwright/
+
+je vous donne d'avance la confirmation de travailler sur c:\tmp et sur les projets en question
+afin de ne pas se bloquer
+```
+
+**Implémentation**
+- Documentation consolidée dans `soc360-doc/doc_soc360.docx` (15 chapitres, 114 tableaux) :
+  présentation fonctionnelle, guide utilisateur, environnement technique, backend, frontend,
+  déploiement Azure/GitHub Pages/SWA, congés/RTT/soldes, validation devis/factures, paiement CB,
+  hébergement, performances, langage LSS/scénarios, outils Playwright et état des tests.
+- Documents sources fusionnés puis supprimés (remplacés par le document global) :
+  - `soc360-doc` : DOC_BACKEND, DOC_FRONTEND, DOC_USER, env_tech, Diff_Perf (docx+md),
+    doc_hebergements, doc_paiement_cb, doc_langage_desc_scenarios_tests, DOC_PROJET_SOC360.md,
+    LANGAGE_SCENARIOS_TESTS.md, doc_conges.md ;
+  - `soc360-front-react` : DOC_SOLDES_CONGES.docx, DOC_PARAM_CONGES.md,
+    DOC_VALIDATION_DEVIS_FACTURE.md, DOC_DEPLOY_FRONT_TO_AZURE_SWA.md,
+    DOC_DEPLOY_FRONT_TO_GH_PAGES.md ;
+  - `soc360-back-java` : DOC_DEPLOY_TO_AZURE.md ;
+  - `eisi-tests-fonc-playwright` : ANALYSE_TESTS_SOC360_00.docx, doc_deploy_docker_gcp.docx,
+    doc_deploy_docker_oracle_vm.docx, doc_langage_desc_scenarios_tests.docx,
+    doc_run_locale.docx, README.docx, DOC_PROJET_SOC360.md, LANGAGE_SCENARIOS_TESTS.md,
+    SCENARIOS.soc360.md.
+  READMEs mis à jour pour pointer vers `soc360-doc/doc_soc360.docx`.
+- Tests unitaires backend ajoutés (43 tests) :
+  - `BillingPdfServiceTest`, `BillingDocumentTitleTest` (devis/facture/avoir, totaux, PDF) ;
+  - `SecurityUtilsTest` (X-SOC-Id, currentSocId, effectiveSocId, requireSocAccess, rôles) ;
+  - `JwtAuthenticationFilterTest`, `NotificationTemplateRendererTest`, `WeekendCalendarTest`,
+    `PageResponseTest` ;
+  - `DocumentShareIntegrationTest.uploaderCanDeleteSharedDocument`.
+- Correctif backend : `DocumentController.delete` rendu `@Transactional` avec flush des partages
+  avant suppression du document (suppression d'un document partagé).
+- Playwright SOC360 complété à **60 scénarios** (`test_001` à `test_061`) : 30 nouveaux scénarios
+  DSL Given/When/Then + `scenario.md` + specs API/PDF/sécurité + code généré ; routes DSL
+  complétées (CRAs, profil, fiches de paie, jours fériés, paramètres congés/notifications,
+  messages, support, devis/factures, sociétés, langues, tables…).
+- Tests unitaires de l'éditeur de scénarios mis à jour (routes) et README DSL actualisé.
+
+**Tests exécutés**
+- Backend `mvn test` : **969 tests, 0 échec**.
+- Frontend `npm run lint` : 0 erreur (warnings existants) ; `npm test` : **70 fichiers / 636 tests OK**.
+- Playwright : `npm run web:test` **92/92 OK** ; `npm run dsl:validate` **60/60 valides** ;
+  `npm run dsl:results` **60 tests Playwright réussis / 0 échec** ; `npm run web:build` OK.

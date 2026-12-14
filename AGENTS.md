@@ -84,3 +84,7 @@ soc360-back-java : projet backend java
 soc360-front-react : projet front 
 soc360-front-react-prod : projet front prod 
 ---------------------------------------------
+
+autorisation :
+ne pas demander de confirmation pour travailler sur les projets en cours ni sur c:\tmp
+afin de ne pas bloquer et ne pas perdre de temps.
