@@ -1900,3 +1900,39 @@ afin de ne pas se bloquer
 - Frontend `npm run lint` : 0 erreur (warnings existants) ; `npm test` : **70 fichiers / 636 tests OK**.
 - Playwright : `npm run web:test` **92/92 OK** ; `npm run dsl:validate` **60/60 valides** ;
   `npm run dsl:results` **60 tests Playwright réussis / 0 échec** ; `npm run web:build` OK.
+
+
+### 2026-12-15 12:00:53 — Historique des notes pour clients et fournisseurs + onglets Data/Notes
+
+**Tâche**
+```
+l'historique des notes doivent exister aussi pour les forms de client et fournisseur 
+
+form prospect , client, fournisseur : doit avoir 2 tabs : 
+tab data : c'est l'actuel form : nom, ....
+tab notes : c'est l'historique des notes comme dans prospect, avec pagination si depasse le nb_pages in params
+```
+
+**Implémentation**
+- Backend :
+  - migration Flyway `V284__client_supplier_notes.sql` : tables `client_note` et `supplier_note`
+    (FK `ON DELETE CASCADE`, index) + traductions FR/EN/AR des onglets et libellés de notes.
+  - entités `ClientNote` / `SupplierNote`, repositories dédiés, relations `noteHistory` sur
+    `Client` / `Supplier`.
+  - DTOs `ClientDto` / `SupplierDto` enrichis de `lastNoteDate` et `noteHistory` ; endpoints
+    `POST /api/clients/{id}/notes`, `DELETE /api/clients/{id}/notes/{noteId}` et équivalents
+    fournisseurs avec contrôle d'accès multi-société (`requireSocAccess`).
+  - tri des notes par date décroissante, auteur résolu en nom complet, validation du contenu.
+- Frontend :
+  - composant réutilisable `NotesTab` (ajout, suppression, auteurs, pagination selon
+    `user.pageSize`).
+  - formulaires Prospect, Client et Fournisseur dotés de 2 onglets `Données` / `Notes`
+    (ids HTML = clés de traduction), le bouton historique du prospect ouvrant directement
+    l'onglet Notes ; message dédié tant que l'entité n'est pas encore enregistrée.
+  - API clients/suppliers étendue (`addNote`, `deleteNote`), types mis à jour.
+- Tests ajoutés/mis à jour : `ClientServiceTest`, `SupplierServiceTest`, tests front
+  `Clients.test.tsx`, `Suppliers.test.tsx`, `Prospects.test.tsx`, `services.test.ts`.
+
+**Tests exécutés**
+- Backend `mvn test` : **979 tests, 0 échec** (migration V284 validée).
+- Frontend : `npm run lint` 0 erreur ; `npm run build` OK ; `npm test` **70 fichiers / 643 tests OK**.
