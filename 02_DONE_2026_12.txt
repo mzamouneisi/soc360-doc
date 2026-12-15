@@ -1936,3 +1936,37 @@ tab notes : c'est l'historique des notes comme dans prospect, avec pagination si
 **Tests exécutés**
 - Backend `mvn test` : **979 tests, 0 échec** (migration V284 validée).
 - Frontend : `npm run lint` 0 erreur ; `npm run build` OK ; `npm test` **70 fichiers / 643 tests OK**.
+
+
+### 2026-12-15 16:17:09 — /tables : onglet Structure, console SQL Ctrl+Entrée et scripts multi-instructions
+
+**Tâche**
+```
+/tables 
+
+mettre "Structure de la table" dans un 4eme onglet
+
+tab SQL :
+console sql : ajouter event : Ctrl+Enter pour executer le sql
+on peut mettre plusieurs instructions sql : separateur ";" à la fin de la ligne ou au debut de la ligne
+lignes commentaires : commencent par "--"
+blocs commentaires : entre "/*" et "*/"
+```
+
+**Implémentation**
+- Frontend `Tables.tsx` :
+  - « Structure de la table » déplacée de la colonne gauche vers un **4e onglet**
+    (`Tables.tab.structure`, panneau `Tables.structure.panel`) avec les mêmes colonnes et ids.
+  - Console SQL : raccourci **Ctrl+Entrée** (et Cmd+Entrée) dans la zone de texte pour exécuter,
+    avec indication `Tables.sql.ctrlEnter` et `aria-keyshortcuts`.
+  - Traductions FR/EN/AR ajoutées + migration `V286__i18n_tables_sql_ctrl_enter.sql`.
+- Backend `TableService.java` :
+  - découpage d'un script SQL en instructions multiples : séparateur `;` en fin ou début de
+    ligne, lignes commentées `--`, blocs commentés `/* ... */`, points-virgules dans les chaînes
+    préservés ; les instructions sont exécutées dans l'ordre.
+- Tests : `TableServiceTest` ajouté (multi-instructions, commentaires, chaînes, script vide),
+  `Tables.test.tsx` mis à jour (onglet Structure + Ctrl+Entrée).
+
+**Tests exécutés**
+- Backend `mvn test` : **983 tests, 0 échec** (migrations V285/V286 validées).
+- Frontend : `Tables.test.tsx` **7/7 OK**, `npm run lint` 0 erreur, `npm run build` OK.
