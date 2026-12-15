@@ -1970,3 +1970,32 @@ blocs commentaires : entre "/*" et "*/"
 **Tests exécutés**
 - Backend `mvn test` : **983 tests, 0 échec** (migrations V285/V286 validées).
 - Frontend : `Tables.test.tsx` **7/7 OK**, `npm run lint` 0 erreur, `npm run build` OK.
+
+
+### 2026-12-15 17:53:05 — /tables SQL : aide sur Exécuter + boutons count / update / delete
+
+**Tâche**
+```
+tab SQL :
+
+ajouter un title sur le btn Exécuter, en mettant une aide sur l'utilisation du sql 
+
+ajouter des btns : 
+count : genere à la fin un select count(*) from <table>; 
+update :  genere à la fin un update <table> set ... ;
+delete : genere à la fin un delete from <table> where ... ;
+```
+
+**Implémentation**
+- Frontend `Tables.tsx` :
+  - `title` d'aide sur le bouton **Exécuter** (`Tables.sql.aide.executer`) décrivant Ctrl+Entrée,
+    les instructions multiples séparées par `;` et les commentaires `--` / `/* ... */`.
+  - boutons `count`, `update`, `delete` dans l'en-tête de la console SQL (`Tables.sql.count`,
+    `Tables.sql.update`, `Tables.sql.delete`) ajoutant à la fin du SQL :
+    `select count(*) from <table>;`, `update <table> set ...;`, `delete from <table> where ...;`.
+  - traductions FR/EN/AR + migration `V289__i18n_tables_sql_help.sql`.
+- Tests : `Tables.test.tsx` (aide du bouton + génération des 3 modèles à la fin du SQL).
+
+**Tests exécutés**
+- Frontend : `Tables.test.tsx` **10/10 OK**, `npm run lint` 0 erreur, `npm run build` OK.
+- Backend : `LanguageIntegrationTest` **14/14 OK** (migration V289 validée).
