@@ -2017,3 +2017,31 @@ orodonner prospects, clients, fournisseurs par : last_date_notes, last_update
 
 **Tests exécutés**
 - Backend `mvn test` : **986 tests, 0 échec**.
+
+
+### 2026-12-16 15:28:33 — Facturation : liste des cartes bancaires, bouton + et formulaire masqué
+
+**Tâche**
+```
+facturation :
+
+Carte bancaire de la société
+
+<liste des CB avec btns Modifier, Decativer/Activer>
+btn "+" pour ajouter une CB.
+<form CB caché>. devient visible si click sur Modifier ou "+".
+```
+
+**Implémentation**
+- `Facturation.tsx` :
+  - la section « Carte bancaire de la société » affiche la liste des cartes avec les boutons
+    **Modifier** et **Désactiver/Activer** (ainsi que « Définir par défaut »).
+  - ajout du bouton **+** (`Facturation.carte.ajouter`) pour ajouter une carte.
+  - le formulaire carte (`Facturation.carte.form`) est masqué par défaut et devient visible au
+    clic sur **+** ou **Modifier**, puis se referme après enregistrement ou annulation.
+  - ouverture en création avec titulaire prérempli et champs numéro/expiration/CVC vides.
+- Test ajouté : `Facturation.test.tsx` (liste, bouton +, formulaire caché/visible, création,
+  modification préremplie, activation/désactivation).
+
+**Tests exécutés**
+- Frontend : `Facturation.test.tsx` **4/4 OK**, `npm run lint` 0 erreur, `npm run build` OK.
