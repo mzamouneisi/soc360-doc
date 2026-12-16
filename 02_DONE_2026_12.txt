@@ -2045,3 +2045,28 @@ btn "+" pour ajouter une CB.
 
 **Tests exécutés**
 - Frontend : `Facturation.test.tsx` **4/4 OK**, `npm run lint` 0 erreur, `npm run build` OK.
+
+
+### 2026-12-16 15:47:22 — Paramètres congés : liste en haut, formulaire masqué, boutons icônes +
+
+**Tâche**
+```
+Paramètres congés
+
+<liste des config existante> en haut
+
+btn : "+" , "Modifier" : comme dans facturation : fait apparaitre la form . le btn devient "cancel". les btns sont des icones.
+```
+
+**Implémentation**
+- `LeaveSettings.tsx` :
+  - liste des configurations existantes déplacée en haut de la page (avant le formulaire).
+  - formulaire de configuration masqué par défaut ; il s'ouvre via le bouton **+** ou
+    **Modifier** (icônes standard `add` / `edit`) et se referme après enregistrement ;
+  - le bouton **+** devient **cancel**/Annuler quand il est en création, et le bouton
+    **Modifier** de la ligne éditée devient **cancel**/Annuler ; un second clic referme
+    le formulaire.
+- Test ajouté/mis à jour dans `LeaveSettings.test.tsx`.
+
+**Tests exécutés**
+- Frontend : `LeaveSettings.test.tsx` **19/19 OK**, `npm run lint` 0 erreur, `npm run build` OK.
