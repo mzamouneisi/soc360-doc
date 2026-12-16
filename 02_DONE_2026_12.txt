@@ -1999,3 +1999,21 @@ delete : genere à la fin un delete from <table> where ... ;
 **Tests exécutés**
 - Frontend : `Tables.test.tsx` **10/10 OK**, `npm run lint` 0 erreur, `npm run build` OK.
 - Backend : `LanguageIntegrationTest` **14/14 OK** (migration V289 validée).
+
+
+### 2026-12-16 10:46:07 — Tri des prospects, clients et fournisseurs par dernière note puis dernière mise à jour
+
+**Tâche**
+```
+orodonner prospects, clients, fournisseurs par : last_date_notes, last_update
+```
+
+**Implémentation**
+- `ProspectService.findAll` : tri par date de dernière note décroissante, puis `updatedAt`
+  décroissant, `createdAt` et `id` en départage.
+- `ClientService.findAll` et `SupplierService.findAll` : tri identique par date de dernière
+  note (`noteHistory`), puis `updatedAt` décroissant et `id` décroissant.
+- Tests ajoutés : `ProspectServiceTest`, `ClientServiceTest`, `SupplierServiceTest`.
+
+**Tests exécutés**
+- Backend `mvn test` : **986 tests, 0 échec**.
