@@ -262,7 +262,53 @@ function save_projs_soc360_bitbucket() {
 
 }
 
+# Lance Docker Desktop s'il n'est pas déjà lancé (appelé par sdsoc360).
+function start_docker_desktop_if_needed() {
+	if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+		return 0
+	fi
+	if command -v tasklist.exe >/dev/null 2>&1 		&& tasklist.exe 2>/dev/null | grep -qi "Docker Desktop.exe"; then
+		echo "docker-desktop : déjà lancé (démarrage en cours)."
+		return 0
+	fi
+	local localAppData=""
+	if command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
+		localAppData="$(cygpath -u "$LOCALAPPDATA")"
+	fi
+	local candidates=(
+		"/c/Program Files/Docker/Docker/Docker Desktop.exe"
+		"$localAppData/Docker/Docker Desktop.exe"
+		"$HOME/AppData/Local/Docker/Docker Desktop.exe"
+	)
+	local exe=""
+	local c
+	for c in "${candidates[@]}"; do
+		if [ -n "$c" ] && [ -f "$c" ]; then
+			exe="$c"
+			break
+		fi
+	done
+	if [ -z "$exe" ]; then
+		echo "docker-desktop : exécutable introuvable (Docker Desktop.exe)."
+		return 1
+	fi
+	echo "docker-desktop : lancement de Docker Desktop..."
+	local winPath="$exe"
+	if command -v cygpath >/dev/null 2>&1; then
+		winPath="$(cygpath -w "$exe")"
+	fi
+	if command -v cmd.exe >/dev/null 2>&1; then
+		if ! cmd.exe //c start "" "$winPath" >/dev/null 2>&1; then
+			"$exe" >/dev/null 2>&1 &
+		fi
+	else
+		"$exe" >/dev/null 2>&1 &
+	fi
+	return 0
+}
+
 function sdsoc360() {
+	start_docker_desktop_if_needed
 	local comment=$*
 	[ "$comment" == "" ] && { 
 		comment="save $(date_now.sh)" 

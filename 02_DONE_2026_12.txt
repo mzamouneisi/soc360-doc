@@ -2070,3 +2070,107 @@ btn : "+" , "Modifier" : comme dans facturation : fait apparaitre la form . le b
 
 **Tests exécutés**
 - Frontend : `LeaveSettings.test.tsx` **19/19 OK**, `npm run lint` 0 erreur, `npm run build` OK.
+
+
+### 2026-12-16 16:08:30 — Collaborateur : note + URL LinkedIn, formulaire défilant, URL /collaborateurs
+
+**Tâche**
+```
+Collaborateur : 
+
+ajouter un champ : note : afin de prendre des notes sur lui 
+ajouter un champ : url_linkedin : afin d'avoir son profil linkedin
+```
+
+**Implémentation**
+- Backend :
+  - migration Flyway `V290__consultant_note_linkedin.sql` : colonnes `note` (TEXT) et
+    `url_linkedin` (VARCHAR 500) sur `user_account` + traductions FR/EN/AR.
+  - champs `note` et `urlLinkedin` sur `UserAccount`, `ConsultantDtos` (DTO + requête avec
+    constructeur compatible) et mapping dans `ConsultantService` (création, mise à jour,
+    audits/historique).
+- Frontend :
+  - champs **Note** (`Consultants.note`) et **URL LinkedIn** (`Consultants.url.linkedin`)
+    dans le formulaire collaborateur, repris à l'édition et envoyés à l'enregistrement.
+  - formulaire collaborateur dans un conteneur défilant verticalement
+    (`Consultants.form.scroll`, max-height 65vh, `overflow-y-auto`) avec pied de modal fixe.
+  - route frontend `/consultants` renommée en `/collaborateurs` (menu, tableau de bord,
+    visibilité navigation), avec redirection de l'ancienne URL `/consultants` ;
+    routes DSL/scénarios Playwright mises à jour.
+- Tests : `ConsultantServiceTest`, `LanguageIntegrationTest`, `Consultants.test.tsx`,
+  `navVisibility.test.ts`, `Dashboard.test.tsx`, `web:test` Playwright.
+
+**Tests exécutés**
+- Backend : `ConsultantServiceTest` 52/52, `ConsultantImportServiceTest` 4/4,
+  `SecurityIntegrationTest` 19/19, `LanguageIntegrationTest` 14/14.
+- Frontend : tests ciblés 19/19 OK, `npm run lint` 0 erreur, `npm run build` OK.
+- Playwright : `npm run web:test` 92/92 OK, `npm run dsl:validate` 60/60 valides.
+
+
+### 2026-12-17 11:58:20 — Tableaux de bord : espace optimisé, card Notes de frais unique et nouvelles cards
+
+**Tâche**
+```
+TB du admin, gerant de la soc, manager, consultant : 
+
+optimiser l'espace : remplir les espaces vides 
+Mettre une seule card Notes de frais avec les bonnes infos 
+Ajouter d'autres cards importantes 
+mettre dans ces cards des infos importantes 
+etc ...
+```
+
+**Implémentation**
+- Backend `DashboardService` :
+  - ajout `pendingNoteFraisAmount` (montant total des notes de frais en attente),
+    `noteFraisYearTotal` (nombre de notes de frais de l'année) pour `RESPONSIBLE_SOC`
+    et `MANAGER`, calculés sur les notes déjà filtrées par société / manager ;
+  - ajout `noteFraisCount` (nombre de notes du mois) pour `CONSULTANT` ;
+  - factorisation `sumAmounts` / `putNoteFraisStats`, isolation multi-société conservée.
+- Frontend `Dashboard.tsx` :
+  - Admin : 6 cards KPI (utilisateurs, sociétés, collaborateurs, abonnements actifs,
+    messages non lus, notifications non lues) et 6 accès rapides sur grille 3 colonnes
+    (ajout Sociétés + Clients + Missions) pour occuper tout l'espace.
+  - Gérant de société / Manager : grille 4 cards équilibrée — Collaborateurs (ratio),
+    **une seule card Notes de frais** (nombre en attente, montant en attente, total de
+    l'année, lien vers /notes-frais), card CRA cette année, card Communication
+    (messages non lus / notifications non lues, lien messages). Le doublon
+    d'accès rapide « Notes de frais » est supprimé ; accès rapides complétés
+    (Collaborateurs, Prospects pour le manager) sur grille 4 colonnes.
+  - Consultant : grille 3 cards équilibrée — Mon CRA du mois, Ma note de frais du mois
+    (statut, montant, nombre de notes du mois, lien unique), Communication ; accès
+    rapides complétés avec Documents (grille 4 colonnes).
+  - Tous les nouveaux éléments visibles ont un `id` (clé de traduction pour les libellés
+    traduits, ids descriptifs suffixés pour les valeurs).
+- Traductions FR / EN / AR ajoutées dans `messages.generated.ts` (accès rapides,
+  communication, messages/notifications non lus, montant en attente, cette année,
+  nombre de notes, liens de gestion, descriptions sociétés/collaborateurs/prospects/documents).
+- Tests : `DashboardServiceTest` mis à jour + tests `Dashboard.test.tsx` ajoutés.
+
+**Tests exécutés**
+- Backend : `DashboardServiceTest` OK (`mvn -q test -Dtest=DashboardServiceTest`).
+- Frontend : `Dashboard.test.tsx` + `i18n.test.tsx` 13/13 OK, `npm run lint` 0 erreur,
+  `npm run build` OK.
+
+
+### 2026-12-17 14:11:54 — _env.sh : lancement automatique de Docker Desktop dans sdsoc360
+
+**Tâche**
+```
+dans le fichier soc360-doc/_env.sh
+ajouter une fonction qui lance docker-desktop s'il n'est pas encore lancé
+lorsque je lance la fonction sdsoc360
+```
+
+**Implémentation**
+- `soc360-doc/_env.sh` :
+  - nouvelle fonction `start_docker_desktop_if_needed` :
+    - ne fait rien si `docker info` répond (Docker déjà opérationnel) ;
+    - ne relance pas si le processus `Docker Desktop.exe` est déjà présent (`tasklist.exe`) ;
+    - recherche `Docker Desktop.exe` dans `C:/Program Files/Docker/Docker`,
+      `%LOCALAPPDATA%/Docker` et `~/AppData/Local/Docker` ;
+    - lance Docker Desktop via `cmd.exe //c start "" "<chemin Windows>"` (fallback
+      exécution directe en arrière-plan) ;
+    - affiche un message clair si l'exécutable est introuvable.
+  - appel de `start_docker_desktop_if_needed` au début de `sdsoc360`.
+- Vérification : `bash -n soc360-doc/_env.sh` OK.
