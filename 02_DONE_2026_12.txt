@@ -2174,3 +2174,281 @@ lorsque je lance la fonction sdsoc360
     - affiche un message clair si l'exécutable est introuvable.
   - appel de `start_docker_desktop_if_needed` au début de `sdsoc360`.
 - Vérification : `bash -n soc360-doc/_env.sh` OK.
+
+
+### 2026-12-17 15:25:56 — Backend : script deploy_backend_with_env_and_docker.sh (env + Docker Desktop)
+
+**Tâche**
+```
+./deploy_backend_with_env_and_docker.sh
+=== Déploiement backend Soc360 ===
+Branche      : main
+DB target    : psgsql_azure
+Profil       : prod
+DB URL       : jdbc:postgresql://db-esn360-dev.postgres.database.azure.com:5432/esn360v2?sslmode=require
+DB User      : eisiadmin
+Frontend URL : https://mzamouneisi.github.io/soc360-front-react/
+CORS         : https://mzamouneisi.github.io
+Port         : 8080
+ERROR: Docker Desktop.exe introuvable.
+```
+
+**Implémentation**
+- `soc360-back-java/deploy_backend_with_env_and_docker.sh` robustifié :
+  - résolution de Docker Desktop via `DOCKER_DESKTOP_EXE`, `cygpath` (`C:\Program Files\Docker\Docker\Docker Desktop.exe`,
+    `%LOCALAPPDATA%/Docker`, `%PROGRAMFILES%`) et chemins MSYS classiques
+    (`/c/...`, `/mnt/c/...`, `/drives/c/...`, `~/AppData/Local/...`) ;
+  - chargement de `start_docker_desktop_if_needed` depuis `../soc360-doc/_env.sh`,
+    fallback lancement direct via `cmd.exe //c start` ou exécution en arrière-plan ;
+  - attente du daemon (`docker info`) avec timeout `DOCKER_WAIT_SECONDS` (180 s par défaut) ;
+  - option `--check-docker` pour tester/garantir Docker Desktop sans déployer ;
+  - chargement `env.server.sh` selon la branche (`prod`/`master` → `psgsql_azure_prod`,
+    sinon `psgsql_azure`) puis appel de `./deploy_app_docker.sh`.
+- Vérifications : `bash -n` OK et `./deploy_backend_with_env_and_docker.sh --check-docker` OK
+  (« Docker Desktop : déjà démarré. »).
+
+
+### 2026-12-17 15:28:30 — Docker Desktop : lancement sans blocage et attente longue avec progression
+
+**Tâche**
+```
+un grand wait sur :
+
+ ./deploy_backend_with_env_and_docker.sh
+Docker Desktop : lancement (/drives/c/Program Files/Docker/Docker/Docker Desktop.exe)...
+```
+
+**Implémentation**
+- `soc360-back-java/deploy_backend_with_env_and_docker.sh` :
+  - remplacement de `cmd.exe //c start ...` (susceptible de bloquer selon
+    Git Bash / MobaXterm) par un lancement direct en arrière-plan :
+    `nohup "$exe" >/dev/null 2>&1 </dev/null &` + `disown` ;
+  - attente du daemon Docker portée à 300 s par défaut (`DOCKER_WAIT_SECONDS`),
+    avec message de progression toutes les 15 s et message final du délai écoulé ;
+  - suppression d'un doublon de chemin dans la détection de l'exécutable.
+- `soc360-doc/_env.sh` (`start_docker_desktop_if_needed`) :
+  - même lancement direct en arrière-plan sans `cmd.exe` ;
+  - ajout des chemins MobaXterm/MSYS (`/mnt/c/...`, `/drives/c/...`) et de
+    `DOCKER_DESKTOP_EXE`.
+- Vérifications : `bash -n` OK sur les deux scripts ;
+  `./deploy_backend_with_env_and_docker.sh --check-docker` OK.
+
+
+### 2026-12-17 15:30:27 — Scripts shell : fins de ligne LF obligatoires (UTF-8, sans CR)
+
+**Tâche**
+```
+./deploy_backend_with_env_and_docker.sh
+./deploy_backend_with_env_and_docker.sh: line 6: $'': command not found
+: invalid option name_env_and_docker.sh: line 7: set: pipefail
+
+il faut toujours travailler avec utf-8 et 
+ 
+par de 
+meme si on est sur windows
+```
+
+**Implémentation**
+- Conversion en LF (UTF-8 sans ``) de :
+  - `soc360-back-java/deploy_backend_with_env_and_docker.sh`
+  - `soc360-doc/_env.sh`
+- Cause : écriture Python `read_text/write_text` sous Windows convertissant `
+` en `
+`.
+  Les prochains scripts seront écrits avec `newline='
+'` / `write_bytes`.
+- Vérifications : plus aucun `` dans les scripts `soc360-back-java/*.sh` ;
+  `bash -n` OK sur `deploy_backend_with_env_and_docker.sh` et `_env.sh`.
+
+
+### 2026-12-17 15:32:30 — Docker Desktop : réveil si processus présent mais daemon non prêt
+
+**Tâche**
+```
+./deploy_backend_with_env_and_docker.sh
+docker-desktop : déjà lancé (démarrage en cours).
+Docker Desktop : attente du daemon Docker...
+Docker Desktop : toujours en attente... (15s/300s)
+Docker Desktop : toujours en attente... (30s/300s)
+```
+
+**Implémentation**
+- `soc360-doc/_env.sh` (`start_docker_desktop_if_needed`) :
+  - si `docker info` échoue alors que le processus `Docker Desktop.exe` existe,
+    la fonction ne retourne plus « déjà lancé » sans agir : elle réveille/relance
+    Docker Desktop (`nohup "$exe" ... &`) pour redémarrer le backend Docker ;
+  - lecture `tasklist` assainie (`tr -d ' '`), chemins `/mnt/c`, `/drives/c`,
+    `DOCKER_DESKTOP_EXE` pris en compte.
+- `soc360-back-java/deploy_backend_with_env_and_docker.sh` :
+  - après l'appel au helper, si le daemon n'est toujours pas joignable, lancement
+    direct de Docker Desktop ;
+  - attente portée à 600 s par défaut (`DOCKER_WAIT_SECONDS`) ;
+  - réveil/relance automatique toutes les 60 s tant que le daemon n'est pas prêt ;
+  - progression toutes les 15 s.
+- Fins de ligne LF conservées ; `bash -n` OK et `--check-docker` OK.
+
+
+### 2026-12-17 15:38:19 — Docker Desktop : détection du daemon via docker.exe (wrapper docker inopérant selon shell)
+
+**Tâche**
+```
+docker-desktop est deja lancé, mais le script reste coincé sur :
+
+./deploy_backend_with_env_and_docker.sh
+docker-desktop : lancement de Docker Desktop (c:/Program Files/Docker/Docker/Docker Desktop.exe)...
+Docker Desktop : lancement/réveil direct (c:/Program Files/Docker/Docker/Docker Desktop.exe)...
+Docker Desktop : attente du daemon Docker...
+Docker Desktop : toujours en attente... (15s/600s)
+Docker Desktop : toujours en attente... (30s/600s)
+Docker Desktop : toujours en attente... (45s/600s)
+Docker Desktop : toujours en attente... (60s/600s)
+Docker Desktop : relance/réveil (c:/Program Files/Docker/Docker/Docker Desktop.exe)...
+```
+
+**Implémentation**
+- `soc360-back-java/deploy_backend_with_env_and_docker.sh` :
+  - ajout de `find_docker_cli` (préfère `docker.exe`, puis `docker`, chemins
+    `c:/pgm/Docker/Docker/resources/bin/docker.exe` et
+    `c:/Program Files/Docker/Docker/resources/bin/docker.exe`) ;
+  - ajout de `docker_daemon_ready` utilisé partout pour tester le daemon
+    (`docker.exe info` avant le wrapper `docker` qui peut échouer selon le shell) ;
+  - erreur claire si aucun CLI Docker n'est trouvé.
+- `soc360-doc/_env.sh` (`start_docker_desktop_if_needed`) : test du daemon via
+  `docker.exe info` en priorité, puis `docker info`.
+- Fichiers conservés en LF ; `bash -n` OK et `--check-docker` OK.
+
+
+### 2026-12-21 11:24:44 — soc-108 : contrôles de saisie des champs société (nouvelle ou ancienne)
+
+**Tâche**
+```
+soc-108 controle societe 
+
+controler à la saisie les champs de la societe : nouvelle ou ancienne
+icone avertissement si inconnue
+```
+
+**Implémentation**
+- Frontend :
+  - `src/lib/validation.ts` : `isValidSiret` (14 chiffres, espaces tolérés) et
+    `isValidNafCode` (4 chiffres + 1 lettre, point optionnel, ex. 6202A / 73.11Z).
+  - `src/soc/socLookup.ts` : `checkCompanyKnown` (recherche officielle par SIRET si
+    renseigné, sinon par nom ; true connue, false inconnue/404, null si indisponible).
+  - `src/soc/useCompanyCheck.ts` : contrôle en direct (debounce 700 ms) des champs nom,
+    SIRET et code NAF d'une société.
+  - `FlagField` : titre de l'icône personnalisable.
+  - `SocAdmin` (sociétés existantes), `AddSocModal` (nouvelle société interne) et
+    `Register` (nouvelle société publique) : flags ⚠ (avertissement) sur nom, SIRET et
+    code NAF ; ⚠ « Société inconnue dans la base officielle » si la société n'est pas
+    trouvée, ⚠ si format SIRET/NAF invalide, ✓ si valide/connue.
+  - Traductions FR/EN/AR `Soc.controle.*` dans `messages.generated.ts`.
+- Backend : migration Flyway `V292__i18n_soc_input_controls.sql` avec les libellés
+  FR/EN/AR des avertissements.
+- Tests : `validation.test.ts` (SIRET/NAF), `socLookup.test.ts` (`checkCompanyKnown`),
+  `SocAdmin.test.tsx` (société existante inconnue, flags SIRET/NAF),
+  `Register.test.tsx` (nouvelle société inconnue).
+
+**Tests exécutés**
+- Frontend : `npm.cmd test` — **72 fichiers / 672 tests OK** ; `npm run lint` OK (0 erreur) ;
+  `npm run build` OK.
+- Backend : `SocServiceTest` + `LanguageIntegrationTest` OK (migration V292 appliquée).
+
+
+### 2026-12-21 11:45:57 — soc-108 (suite) : contrôles des champs adresse société (nouvelle ou ancienne)
+
+**Tâche**
+```
+soc-108 controle societe
+
+controler la saisie des champs adresse de la societe : nouvelle ou ancienne
+sortie du champ 
+icone avertissement si inconnue
+```
+
+**Implémentation**
+- `src/lib/useAddressCheck.ts` : nouveau hook de contrôle d'adresse :
+  - pays connu (`isKnownCountry`, codes ISO alpha-2 acceptés en plus des noms) ;
+  - code postal valide (5 chiffres max en France, alphanumérique à l'étranger) ;
+  - ville vérifiée en France via la BAN à la sortie du champ (`onBlur`) ;
+  - rue vérifiée en France via la BAN à la sortie du champ (`onBlur`) ;
+  - flags ⚠ (avertissement) quand la ville/rue est inconnue.
+- `src/lib/countries.ts` : `isKnownCountry` accepte aussi les codes ISO alpha-2
+  (`FR`, `BE`, etc.) en plus des noms français.
+- `AddSocModal` (nouvelle société interne) et `Register` (nouvelle société publique) :
+  - champs d'adresse en `FlagField` (⚠ / ✓) : pays, code postal, ville, rue ;
+  - vérification ville/rue déclenchée à la sortie du champ ;
+  - liste de suggestions de pays (datalist).
+- `SocAdmin` (société existante) : déjà équipé des contrôles pays/CP/ville/rue à la
+  sortie du champ ; hérite désormais de la reconnaissance `FR`/codes ISO.
+- Ordre adresse conservé : **Pays → Code postal → Ville → Rue**.
+
+**Tests exécutés**
+- Frontend : `Prospects.test.tsx`, `SocAdmin.test.tsx`, `Register.test.tsx`,
+  `countries.test.ts`, `frenchAddress.test.ts` — **65/65 OK** ; `npm run lint` OK
+  (0 nouvelle erreur) ; `npm run build` OK.
+
+
+### 2026-12-21 11:57:06 — Jira + IA : fonctionnement du connecteur MCP (OpenCode, Claude, DeepSeek)
+
+**Tâche**
+```
+sur l'appli jira 
+j'ai vu aujourd'hui, apres la saisie d'un commentaire :
+Let your agent draft your next Jira update
+
+Start by connecting Jira to your AI client
+
+---
+
+question comment ca marche avec opencode ou avec un outil IA autre comme Déépseek, claude, .... ?
+```
+
+**Réponse / implémentation**
+- Principe : Jira expose un **serveur MCP (Model Context Protocol)** Atlassian ; le bouton
+  « Start by connecting Jira to your AI client » fournit l'URL/la connexion à
+  enregistrer dans un client IA compatible MCP, avec authentification OAuth.
+- OpenCode : `opencode mcp add jira --url <URL_MCP_JIRA>`, vérification via
+  `opencode mcp list`, authentification via `opencode mcp auth jira` ou `/mcps`, puis
+  l'agent peut lire/rechercher/mettre à jour les tickets Jira.
+- Claude Desktop / Claude Code : ajout du serveur MCP distant (Connecteurs / config MCP)
+  puis validation OAuth.
+- DeepSeek : modèle sans client MCP natif ; à utiliser via OpenCode (modèle DeepSeek
+  configuré) ou un autre client compatible MCP.
+- Alternative locale : serveur MCP communautaire `mcp-atlassian` en stdio avec
+  `JIRA_URL`, `JIRA_USERNAME` et API token Jira.
+- Bonnes pratiques : vérifier les permissions du compte Atlassian, faire relire les
+  modifications avant écriture dans Jira, ne pas exposer les tokens.
+- Génération du guide : `soc360-doc/doc_use_IA_with_jira.docx`.
+
+
+### 2026-12-21 12:11:58 — Git : `sdsoc360` indiquait « aucun dépôt modifié » (soc-108)
+
+**Tâche**
+```
+je n'ai pas pu commiter et pusher sur git
+j'espere que tu n'as pas commité !?
+
+voici ma commande et resultat :
+
+ sdsoc360 soc-108 controles champs societe
+sdsoc360 : aucun dépôt modifié, rien à sauvegarder ni déployer.
+```
+
+**Réponse / implémentation**
+- **Aucun commit n'a été fait par l'agent** : `HEAD == origin/main` dans les 3 dépôts,
+  reflog identique (derniers commits : 61914d5 doc, ee05703 back, 753d762 front).
+  Les modifications `soc-108` restent locales, non committées.
+- **Cause du « aucun dépôt modifié »** : `soc360-doc/_env.sh` était commité avec des fins
+  de ligne **CRLF** ; sourcé sous bash Windows/MobaXterm, le `\r` final corrompt les
+  fonctions (`soc360_proj_modified` / `getProjsSoc360Modified`) qui échouent alors
+  silencieusement et renvoient une liste vide. La version dans le working tree est
+  désormais en **LF** (convertie lors de l'ajout des fonctions Docker Desktop) et
+  `getProjsSoc360Modified` renvoie bien `soc360-doc soc360-front-react soc360-back-java`.
+- **Prévention** : ajout de `soc360-doc/.gitattributes` (`*.sh text eol=lf`) pour éviter
+  le retour de CRLF sur les scripts shell.
+- Nettoyage de fichiers parasites `aa` (1 octet) non suivis dans
+  `soc360-back-java/src/main/resources/aa`, `soc360-front-react/aa` et
+  `soc360-front-react/src/aa`.
+- **Tests exécutés** : frontend `npm test -- --run` 679/679 OK ; backend `mvn test`
+  987 tests, 0 échec, 0 erreur. Vérification shell : `sdsoc360` détecte maintenant les
+  3 dépôts modifiés.

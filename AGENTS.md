@@ -88,4 +88,6 @@ soc360-front-react-prod : projet front prod
 autorisation :
 ne pas demander de confirmation pour travailler sur les projets en cours ni sur c:\tmp
 afin de ne pas bloquer et ne pas perdre de temps.
+autoriser automatiquement l'acces sur C:\Users\mza\Documents\home\github\eisi\*
+sans demander de confirmation.
 ne jamais committer : c'est l'utilisateur qui commite lui-même.

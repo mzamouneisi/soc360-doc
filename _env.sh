@@ -264,19 +264,27 @@ function save_projs_soc360_bitbucket() {
 
 # Lance Docker Desktop s'il n'est pas déjà lancé (appelé par sdsoc360).
 function start_docker_desktop_if_needed() {
+	if command -v docker.exe >/dev/null 2>&1 && docker.exe info >/dev/null 2>&1; then
+		return 0
+	fi
 	if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
 		return 0
 	fi
-	if command -v tasklist.exe >/dev/null 2>&1 		&& tasklist.exe 2>/dev/null | grep -qi "Docker Desktop.exe"; then
-		echo "docker-desktop : déjà lancé (démarrage en cours)."
-		return 0
+	local process_running=0
+	if command -v tasklist.exe >/dev/null 2>&1 && tasklist.exe 2>/dev/null | tr -d '\0' | grep -qi "Docker Desktop.exe"; then
+		process_running=1
 	fi
 	local localAppData=""
 	if command -v cygpath >/dev/null 2>&1 && [ -n "${LOCALAPPDATA:-}" ]; then
 		localAppData="$(cygpath -u "$LOCALAPPDATA")"
 	fi
 	local candidates=(
+		"${DOCKER_DESKTOP_EXE:-}"
+		"c:/Program Files/Docker/Docker/Docker Desktop.exe"
+		"C:/Program Files/Docker/Docker/Docker Desktop.exe"
 		"/c/Program Files/Docker/Docker/Docker Desktop.exe"
+		"/mnt/c/Program Files/Docker/Docker/Docker Desktop.exe"
+		"/drives/c/Program Files/Docker/Docker/Docker Desktop.exe"
 		"$localAppData/Docker/Docker Desktop.exe"
 		"$HOME/AppData/Local/Docker/Docker Desktop.exe"
 	)
@@ -292,22 +300,22 @@ function start_docker_desktop_if_needed() {
 		echo "docker-desktop : exécutable introuvable (Docker Desktop.exe)."
 		return 1
 	fi
-	echo "docker-desktop : lancement de Docker Desktop..."
-	local winPath="$exe"
-	if command -v cygpath >/dev/null 2>&1; then
-		winPath="$(cygpath -w "$exe")"
-	fi
-	if command -v cmd.exe >/dev/null 2>&1; then
-		if ! cmd.exe //c start "" "$winPath" >/dev/null 2>&1; then
-			"$exe" >/dev/null 2>&1 &
-		fi
+	if [ "$process_running" = "1" ]; then
+		echo "docker-desktop : processus présent mais daemon non prêt, réveil de Docker Desktop ($exe)..."
 	else
-		"$exe" >/dev/null 2>&1 &
+		echo "docker-desktop : lancement de Docker Desktop ($exe)..."
 	fi
+	# Lancement direct en arrière-plan (évite les blocages cmd.exe /c start
+	# selon Git Bash / MobaXterm), avec entrée/sorties redirigées.
+	nohup "$exe" >/dev/null 2>&1 </dev/null &
+	disown 2>/dev/null || true
 	return 0
 }
 
 function sdsoc360() {
+
+	local date_deb=$(date_now.sh)
+
 	start_docker_desktop_if_needed
 	local comment=$*
 	[ "$comment" == "" ] && { 
@@ -342,10 +350,13 @@ function sdsoc360() {
 
 	save_projs_soc360_mza "$comment" $changed
 
+	local date_fin=$(date_now.sh)
+
 	echo "
 		end all 
 		$0 $* 
-		$(date_now.sh)
+		date_deb : $date_deb
+		date_fin : $date_fin
 	"
 }
 
