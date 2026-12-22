@@ -2452,3 +2452,377 @@ sdsoc360 : aucun dépôt modifié, rien à sauvegarder ni déployer.
 - **Tests exécutés** : frontend `npm test -- --run` 679/679 OK ; backend `mvn test`
   987 tests, 0 échec, 0 erreur. Vérification shell : `sdsoc360` détecte maintenant les
   3 dépôts modifiés.
+
+
+### 2026-12-21 17:44:02 — Licence expirée : accès lecture seule + export complet des données (ZIP)
+
+**Tâche**
+```
+Évolution SOC360 – Accès en lecture seule après expiration de licence et export des données
+
+1. Objectif
+Mettre en place un mécanisme permettant à une société dont la licence SOC360 a expiré de conserver temporairement un accès en lecture seule, si cette option est activée par l'administrateur SOC360. Pendant cette période, les utilisateurs peuvent consulter leurs données habituelles et le Responsable Société peut exporter l'ensemble des données de sa société dans une archive ZIP.
+
+2. Paramétrage administrateur SOC360
+Ajouter un paramétrage par société permettant de définir : Activation / désactivation de l'accès après expiration (champ is_active géré uniquement par un admin SOC360) ; durée de l'accès en jours (paramétrable) ; date de début = date effective d'expiration de la licence ; date de fin calculée automatiquement ; l'administrateur peut modifier ces paramètres ou révoquer immédiatement l'accès.
+
+3. Gestion des accès après expiration
+Si le dispositif est activé, à l'expiration de la licence : Responsable Société, Managers et Consultants peuvent se connecter avec leurs identifiants habituels ; aucun nouveau compte nécessaire ; application en mode lecture seule ; chaque utilisateur conserve son périmètre habituel de consultation ; un message informe de l'expiration de la licence et de la date limite d'accès. Responsable Société : consultation de toutes les données de sa société (utilisateurs, consultants, managers, clients, missions, CRA, absences, congés, RTT, documents, historiques, paramètres) + téléchargement de l'archive ZIP complète. Manager : consultation des collaborateurs de son périmètre, missions, CRA, absences, soldes, documents autorisés ; aucun accès à l'export complet. Consultant : consultation de son profil, missions, CRA, absences, soldes, documents autorisés ; aucun accès à l'export complet.
+
+4. Mode lecture seule
+Bloquer toutes les opérations de création, modification et suppression (utilisateurs/rattachements, missions/CRA/absences, congés/RTT, paramètres de société et droits, rappels et notifications, validations/rejets, suppressions). Les consultations et téléchargements de documents restent autorisés. Exigence de sécurité : restriction appliquée impérativement côté Backend/API, toute tentative de modification refusée quel que soit le profil.
+
+5. Export complet des données
+Bouton Responsable Société « Télécharger toutes les données de ma société » ; archive ZIP contenant exclusivement les données de la société connectée (id_soc) organisée en dossiers (société, utilisateurs, consultants/externes/managers, clients et missions, CRA + PDF disponibles, absences + justificatifs, congés/RTT, documents, rappels/notifications, paramétrages/historiques), fichiers associés inclus, CSV/XLSX pour le tabulaire, PDF/documents en format original, README à la racine. Génération à la demande, information si génération en cours, téléchargement quand prête, relance en cas d'échec, lien sécurisé temporaire si nécessaire. Sécurité : export strictement limité au id_soc du Responsable Société connecté, aucune donnée d'une autre société, seul le Responsable Société autorisé, historisation des demandes/générations/téléchargements.
+
+6. Fin et renouvellement de l'accès
+À la fin de la période : bloquer les connexions de tous les utilisateurs ; si licence renouvelée pendant la période : rétablir automatiquement les droits normaux ; si administrateur désactive le dispositif : aucun accès après expiration ; si durée modifiée : recalculer la date de fin ; si accès révoqué : bloquer immédiatement ; sans suppression automatique des données.
+
+7. Historisation
+Trace consultable par l'administrateur SOC360 : activation/désactivation, modifications de durée, dates d'expiration/début/fin, connexions pendant la période, tentatives d'accès refusées, demandes et résultats d'exports, téléchargements des archives, renouvellement de licence, révocation et expiration.
+
+8. Critères d'acceptation
+Admin peut activer/désactiver et définir la durée ; les 3 profils peuvent se connecter pendant la période ; chacun conserve son périmètre ; toutes les modifications bloquées backend et frontend ; Responsable Société peut exporter toutes les données dans un ZIP ; export avec données et documents ; aucune donnée d'une autre société ; Managers/Consultants sans accès à l'export complet ; opérations sensibles historisées ; fin de période bloque les accès ; renouvellement rétablit les droits ; révocation bloque immédiatement.
+
+9. Consignes d'implémentation
+Analyser l'architecture existante SOC360 (Backend Java / Frontend), identifier licence/rôles/permissions, réutiliser les mécanismes existants, éviter les duplications, vérifier les restrictions sur toutes les API sensibles, prévoir un export compatible avec le stockage actuel, implémenter de bout en bout (Backend, Frontend, persistance, sécurité, tests), ne pas casser le fonctionnement normal quand la licence est active.
+
+CGPT : faire développer en deux parties indépendantes : 1. Gestion de l'accès après expiration (paramétrage, authentification, droits, lecture seule, blocage automatique). 2. Export des données (génération ZIP, récupération des documents, sécurisation, historisation).
+```
+
+**Implémentation**
+- **Backend – accès après expiration** (`com.soc360.license`) :
+  - migration Flyway `V293__expired_access_and_export.sql` : tables `company_expired_access`
+    (is_active, duration_days, start_date, end_date, revoked_at), `company_access_history`,
+    `company_export_request` ;
+  - `LicenseAccessService` : calcule le mode (`NORMAL` / `READ_ONLY` / `BLOCKED`) selon
+    l'abonnement (essai/actif expiré, statut EXPIRED), la fenêtre de grâce et le
+    paramétrage admin ; réactive les comptes désactivés pendant la fenêtre, les désactive
+    à la fin ou révocation (admins SOC360 exemptés) ;
+  - `SocExpiredAccessService` + `SocExpiredAccessController`
+    (`/api/socs/{socId}/expired-access`, ADMIN uniquement) : GET, PUT (activation, durée
+    1..3650 jours, date début, date fin recalculée), POST `/revoke`, GET `/history` ;
+    historisation ACTIVATED / DEACTIVATED / DURATION_CHANGED / DATES_CHANGED / REVOKED ;
+  - `LicenseReadOnlyFilter` (branché après JWT) : société expirée non-admin => 403 sur
+    POST/PUT/PATCH/DELETE en mode `READ_ONLY` (sauf `/api/company-export/**`,
+    `/api/subscription-billing/pay`, `/api/auth/**`) et 403 sur tout accès en mode
+    `BLOCKED` ; trace `ACCESS_REFUSED` ;
+  - `AuthService` : `UserDto` expose `licenseReadOnly` + `licenseAccessEndDate`, réactive
+    un compte désactivé si la fenêtre est active, trace `READONLY_LOGIN` ;
+  - `SubscriptionBillingService` : `enforceExpiry` tient compte de la fenêtre de lecture
+    seule, `reconcileAccess` réconcilie au démarrage et quotidiennement, trace
+    `LICENSE_EXPIRED` / `LICENSE_RENEWED` (paiement, Stripe, simulation).
+- **Backend – export ZIP** :
+  - `CompanyExportService` + `CompanyExportController` (`/api/company-export`, réservé
+    `RESPONSIBLE_SOC`) : génération asynchrone (`@EnableAsync`), statuts PENDING / RUNNING /
+    READY / FAILED, GET liste/statut, POST retry si échec, téléchargement authentifié avec
+    contrôle d'appartenance à la société ;
+  - archive ZIP organisée en dossiers (societe, utilisateurs, consultants, clients,
+    fournisseurs, prospects, missions, cra, absences, conges_rtt, notes_de_frais,
+    facturation, documents, paie, rappels_notifications, parametres, historiques,
+    fichiers) en CSV UTF-8 (OpenCSV) + README + fichiers binaires (logo, documents,
+    justificatifs, fiches de paie, photos) ; requêtes strictement filtrées par
+    `company_id` ou utilisateurs de la société uniquement ;
+  - historisation EXPORT_REQUESTED / COMPLETED / FAILED / DOWNLOADED.
+- **i18n** : migration `V294__i18n_expired_access_export.sql` + clés FR/EN/AR dans
+  `src/i18n/messages.generated.ts`.
+- **Frontend** :
+  - `UserDto.licenseReadOnly` / `licenseAccessEndDate` ; bandeau `License.readonly.banner`
+    dans `MainLayout` ;
+  - `ReadOnlyGuard` : bloque côté client boutons/formulaires de modification (allowlist
+    navigation/fermeture/export) avec message ; `CompanyExportButton` (démarrage, suivi,
+    téléchargement, relance) affiché au Responsable Société dans `SocAdmin` ;
+  - `SocExpiredAccessPanel` (admin) intégré à la modale société : activation, durée,
+    dates, statut, révocation, historique ; modules API `src/api/license.ts`, hook
+    `useReadOnly`.
+- **Tests exécutés** :
+  - Backend : `LicenseAccessServiceTest`, `SocExpiredAccessServiceTest`,
+    `LicenseReadOnlyFilterTest`, `CompanyExportIntegrationTest` (isolation multi-société,
+    contenu ZIP, fichiers), `LicenseAccessIntegrationTest` (rôles, lecture seule,
+    révocation, export) + suite complète `mvn test` : **1018 tests, 0 échec, 0 erreur** ;
+  - Frontend : tests `SocExpiredAccessPanel`, `CompanyExportButton`, `ReadOnlyGuard`,
+    `license API`, `SocAdmin`, i18n + suite complète `npm test -- --run` : **688/688 OK** ;
+    `npm run lint` sans erreur ; `npm run build` OK.
+
+
+### 2026-12-22 10:28:13 — Manager : gestion des clients et des fournisseurs
+
+**Tâche**
+```
+ Actuellement un manager ne peut pas ajouter de client , ni de fournisseur 
+
+ or un manager peut gerer les clients et fournisseurs.
+```
+
+**Implémentation**
+- Backend : `ClientController` et `SupplierController` autorisent désormais `MANAGER`
+  (`@PreAuthorize` sur create, update, delete, notes et suppression de note) en plus
+  d'`ADMIN` et `RESPONSIBLE_SOC` ; l'isolation multi-société reste assurée par
+  `SecurityUtils.effectiveSocId` / `requireSocAccess` dans les services.
+- Frontend : `Clients.tsx` et `Suppliers.tsx` calculent `canEdit` avec aussi
+  `user.role === 'MANAGER'` (bouton nouveau/édition, clic ligne et actions visibles).
+- Tests :
+  - Backend : nouveau test `SecurityIntegrationTest.manager_canManageClientsAndSuppliersWithinOwnSoc`
+    (création, modification, notes et suppression client/fournisseur par un manager) ;
+    suite complète `mvn test` : **1019 tests, 0 échec, 0 erreur** ;
+  - Frontend : tests ajoutés dans `Clients.test.tsx` et `Suppliers.test.tsx` (bouton de
+    création visible pour un manager) — 23/23 OK sur ces fichiers ; `npm run lint` OK ;
+    `npm run build` OK.
+
+
+### 2026-12-22 11:50:59 — Période d'essai gratuite, abonnement et dates d'expiration
+
+**Tâche**
+```
+lorsqu'on inscrit une nouvelle societe :
+elle a droit avoir le droit d'une periode d'essai gratuite. cette periode d'essai est visible en readonly par le resp_soc, en RW par admin. la valeur par defaut est definie dans les params / societe de admin.
+
+apres la periode d'essai, si le resp_soc paie un abonnement , la date de debut abonnement sera affichée en RO pour tous.
+
+la date de debut exipiration sera la date de fin de l'abonnement.
+la date de fin expiration = <date de debut exipiration> + <duree acces>
+
+si le resp_soc ajoute un nouvel abonnement (manuellement ou automatiquement), ces deux dates vont changer en conséquence.
+```
+
+**Implémentation**
+- Backend :
+  - `V298__trial_period_and_subscription_start.sql` : ajout de `license_config.trial_default_days`
+    (défaut 30) et de `subscription.subscription_start_date` (renseignée pour les abonnements
+    non-TRIAL existants) ; `V299__i18n_trial_period.sql` pour les libellés FR/EN/AR ;
+  - `LicenseConfigService` / `/api/license/config` : expose et enregistre `trialDefaultDays`
+    en plus de `defaultDurationDays` (validation 1–3650) ;
+  - toute nouvelle société (`registerSoc`, `addSoc`, création admin `SocService.create`,
+    société démo, `latestOrCreate`) reçoit une période d'essai `TRIAL` dont la durée est le
+    paramètre global `trial_default_days` ;
+  - `PUT /api/socs/{socId}/trial` (ADMIN) : modification de la période d'essai
+    (`startDate`, `trialEndDate`, contrôle start <= end) via `SocService.updateTrial` ;
+  - `subscription_start_date` renseignée au paiement/renouvellement (pay, Stripe,
+    simulation, paiement admin) et exposée dans `SubscriptionDto` ;
+  - les dates d'expiration restent dynamiques : date de début = date de fin de licence
+    (`endDate` abonnement ou `trialEndDate` essai), date de fin = début + durée d'accès
+    propre à la société ; un nouvel abonnement ou renouvellement actualise donc
+    automatiquement ces deux dates ;
+  - `GET /api/socs/{socId}/expired-access` accessible en lecture au RESPONSIBLE_SOC
+    (avec `SecurityUtils.requireSocAccess`), PUT/revoke/history restant ADMIN.
+- Frontend (`Settings.tsx`, onglet Société) :
+  - paramètre admin global « Durée par défaut de la période d'essai (jours) » à côté de la
+    durée par défaut d'accès après expiration ;
+  - section « Période d'essai gratuite » pour la société sélectionnée : dates début/fin
+    d'essai éditables par l'admin et en lecture seule pour le responsable société ;
+    dates de début/fin d'abonnement en RO ; dates de début/fin d'expiration calculées
+    (début = fin de licence, fin = début + durée d'accès de la société) ;
+  - `socsApi.updateTrial`, types et clés i18n mis à jour.
+- Tests :
+  - Backend : `LicenseConfigServiceTest` (trialDefaultDays), `LicenseAccessIntegrationTest`
+    (essai par défaut, modification admin, RO responsable, abonnement manuel mettant à jour
+    les dates d'expiration et exposant `subscriptionStartDate`), mocks mis à jour
+    (`AuthServiceTest`, `SocServiceTest`, `SubscriptionBillingServiceTest`) ; suite
+    complète `mvn test` : **1032 tests, 0 échec, 0 erreur** ;
+  - Frontend : `Settings.test.tsx` (durée d'essai par défaut, édition essai admin, RO
+    responsable, dates d'abonnement/expiration), `license.test.ts` ; suite complète
+    `npm test -- --run` : **698/698 OK** ; `npm run lint` OK ; `npm run build` OK.
+
+
+### 2026-12-22 15:52:53 — Date de début d'abonnement >= date de fin de période d'essai
+
+**Tâche**
+```
+date debut de l'abonnement devra toujours etre >= date fin periode essai.
+```
+
+**Implémentation**
+- Backend :
+  - `SubscriptionBillingService` : helper `paidStartDate(subscription, candidate)` qui borne
+    la date de début d'abonnement (`subscription_start_date`) à la date de fin d'essai si
+    elle est postérieure ; utilisé pour le paiement, Stripe (checkout, abonnement,
+    renouvellement) et la simulation de renouvellement ;
+  - `SocService.addSubscription` : rejette (400) un abonnement non-TRIAL dont la date de
+    début est antérieure à la date de fin de période d'essai ;
+  - `SocService.addPayment` : lors du passage TRIAL → ACTIVE, `subscriptionStartDate` est
+    bornée à `trialEndDate` si le paiement est antérieur ;
+  - `SocService.updateTrial` : refuse (400) une date de fin d'essai postérieure à la date
+    de début d'abonnement existante.
+- Tests : `SubscriptionBillingServiceTest` (paiement avec essai → début = fin d'essai ;
+  essai futur → début borné) et `SocServiceTest` (validation addSubscription, clamp
+  addPayment, validation updateTrial) ; suite complète `mvn test` : **1037 tests,
+  0 échec, 0 erreur**.
+
+
+### 2026-12-22 15:52:57 — Facturation : nouvelle société affichait les infos de l'ancienne société
+
+**Tâche**
+```
+en tant que resp_soc, 
+je viens de rajouter une new soc
+click sur facturation : je vois les infos de mon autre societe :
+Abonnement
+Actuel : STANDARD depuis 13/08/2026
+
+les paiments de mon autre soc :
+Paiements
+Supprimer les paiements simulés
+1,00 €
+
+11/12/2026 · CARD · Réel
+
+ABO-20261211-33-001
+Télécharger la facture
+1,00 €
+
+11/12/2026 · CARD · Réel
+```
+
+**Implémentation**
+- `Facturation.tsx` : pour un non-admin, le `socId` utilisé pour charger le détail,
+  les cartes, les chevauchements, les projets et les CRA provient désormais de
+  `useSoc().selectedSocId` (société sélectionnée dans le sélecteur de société, qui est
+  la nouvelle société juste après `addSoc`) avec repli sur `user.socId`, au lieu de
+  toujours utiliser `user.socId` (société par défaut/favorite).
+- Test ajouté dans `Facturation.test.tsx` : un responsable multi-sociétés avec
+  `selectedSocId = 20` (alors que `user.socId = 10`) charge bien les données de la
+  société 20 (`socsApi.getById(20)`, cartes, projets).
+- Tests exécutés : suite complète frontend `npm test -- --run` : **699/699 OK** ;
+  `npm run lint` OK ; `npm run build` OK.
+
+
+### 2026-12-22 15:57:24 — Facture publique : seulement Payer et Télécharger la facture
+
+**Tâche**
+```
+lorsqu'on envoie une facture au client , il ne doit pas y avoir les btns "valider" et "refuser"
+mais seulement "Payer".
+
+on conserve bien sur le btn "Telecharger la facture".
+```
+
+**Implémentation**
+- Frontend `PublicBillingDocument.tsx` :
+  - pour une facture (`kind === 'INVOICE'`) : suppression des boutons « Valider » et
+    « Rejeter » (conservés uniquement pour les devis) ; ajout du bouton « Payer »
+    (`{idPrefix}.pay`) qui appelle `publicBillingApi.pay(token)` et met à jour le statut ;
+  - bouton PDF libellé « Télécharger la facture » pour une facture (inchangé
+    « Télécharger le PDF » pour un devis) ;
+  - `src/api/billing.ts` : ajout de `publicBillingApi.pay`.
+- Backend `BillingService.payPublic` : le paiement public d'une facture est autorisé
+  depuis le statut SENT (plus seulement VALIDATED), toujours interdit pour CANCELLED /
+  CREDIT_NOTE et idempotent si déjà PAID.
+- Tests :
+  - Frontend : `PublicInvoice.test.tsx` mis à jour (présence de Payer, absence de
+    Valider/Rejeter, libellé Télécharger la facture, paiement) et `PublicQuote.test.tsx`
+    inchangé ; suite complète `npm test -- --run` : **698/698 OK** ; `npm run lint` OK ;
+    `npm run build` OK ;
+  - Backend : nouveau test `BillingServiceTest.publicInvoice_payFromSentStatus` ; suite
+    complète `mvn test` : **1038 tests, 0 échec, 0 erreur**.
+
+
+### 2026-12-22 16:04:09 — Dates abonnement/expiration en type date et lecture seule
+
+**Tâche**
+```
+les champs suivant doivent etre de type date et en plus, en read only, car ils sont mis soit par un autre process soit champs calculés :
+date debut abonnement 
+date fin abonnement
+date debut expiration
+date fin expiration
+```
+
+**Implémentation**
+- `DateField.tsx` / `ui.tsx` : support de la prop `readOnly` pour les champs
+  `Input type="date"` (transmise à react-datepicker, modification bloquée, icône
+  d'effacement masquée).
+- `Settings.tsx` : les champs « Date de début d'abonnement », « Date de fin
+  d'abonnement », « Date de début d'expiration » et « Date de fin d'expiration »
+  sont désormais de type date et en lecture seule (`readOnly`).
+- Tests : `Settings.test.tsx` mis à jour (valeurs formatées date localisée et
+  attribut `readonly` sur les dates d'expiration) ; `DateField.test.tsx` OK ; suite
+  complète frontend `npm test -- --run` : **698/698 OK** ; `npm run lint` OK ;
+  `npm run build` OK.
+
+
+### 2026-12-22 16:46:38 — Facturation : résumé complet de l'abonnement, période d'essai, expiration et cas gratuit
+
+**Tâche**
+```
+page facturation :
+
+partie Abonnement :
+on rappelle ici l'abonnement gratuit (periode d'essai si c'est le cas), sinon, l'abonnement payant de telle somme , telle periode (mois, 3 mois, ....), de telle date à telle date.
+on rappelle ici aussi si on est dans la periode d'expiration avec toutes ses infos 
+on rappelle ici aussi si on est dans un cas gratuit totalement comme dans le cas où la case "Compter la periode d'essai" n'est pas cochée.
+```
+
+**Implémentation**
+- Backend : `PaymentOptionsDto` expose désormais `trialEnabled` (utilisé pour le cas
+  gratuit total) ; migration `V301__i18n_billing_summary.sql` pour les libellés
+  FR/EN/AR du résumé.
+- Frontend `Facturation.tsx` :
+  - chargement de l'accès après expiration via `socExpiredAccessApi.get(socId)` ;
+  - résumé dans la partie Abonnement (`Facturation.abonnement.resume`) :
+    - période d'essai gratuite : durée en jours et dates de début/fin ;
+    - abonnement payant : montant du dernier paiement, période (1/3/6/12 mois) et
+      dates de début/fin d'abonnement ;
+    - période d'expiration : mode (lecture seule/bloqué), durée et dates
+      début/fin d'expiration ;
+    - cas gratuit total : facturation désactivée ou période d'essai non comptée
+      (`trialEnabled = false`) ;
+  - clés i18n ajoutées (`settings`/`Facturation.abonnement.resume.*`), ainsi que
+    `Facturation.mois1/3/6/12` côté frontend.
+- Tests : `Facturation.test.tsx` (abonnement payant, expiration, cas gratuit total,
+  période d'essai pour statuts non-TRIAL) ; suite complète backend `mvn test` :
+  **1038 tests, 0 échec, 0 erreur** ; suite complète frontend `npm test -- --run` :
+  **703/703 OK** ; `npm run lint` OK ; `npm run build` OK.
+
+
+### 2026-12-22 17:00:11 — Période d'essai exclusive + historique des abonnements
+
+**Tâche**
+```
+on ne peut pas mettre qu'on est en periode d'essai et en meme temps un abonnement payant !
+
+si on est passé par plusieurs etapes (periode essai, abonnement payant 1, ....), on ajoute un btn à coté "Histo Abonnements" qui permet d'ouvrir une popup qui liste ces periodes.
+ajouter un ascenceur et pagination eventuellement
+```
+
+**Implémentation**
+- Backend :
+  - `SocService.addSubscription` : refuse (400) l'ajout d'une période `TRIAL` lorsqu'un
+    abonnement payant `ACTIVE` est en cours, et refuse un abonnement payant dont la date
+    de début est antérieure à la fin de la période d'essai existante ;
+  - `PaymentDto` expose `subscriptionId` pour rattacher les paiements aux abonnements
+    (historique fiable) ;
+  - migration `V302__i18n_subscription_history.sql` pour les libellés FR/EN/AR.
+- Frontend `Facturation.tsx` :
+  - la période d'essai n'est affichée comme période active que si le statut de
+    l'abonnement est `TRIAL` (pas en même temps qu'un abonnement payant) ;
+  - bouton `Facturation.historique.button` « Histo Abonnements » à côté du titre
+    Abonnement, ouvrant une popup (`Facturation.historique.liste`) avec défilement
+    (`max-h-80 overflow-y-auto`) et pagination (`Pagination`, 5 éléments par page) ;
+  - construction des périodes : période d'essai (début → fin d'essai) et abonnements
+    payants par paiement (montant, période, dates) ou par abonnement sans paiement ;
+  - `Settings.tsx` : les champs de période d'essai ne sont affichés que si la société
+    est en essai (ou sans abonnement) ; correction de l'id du champ date de début
+    d'abonnement.
+- Tests :
+  - Backend : nouveaux tests `SocServiceTest` (refus essai + payant simultanés) ; suite
+    complète `mvn test` : **1040 tests, 0 échec, 0 erreur** ;
+  - Frontend : `Facturation.test.tsx` (pas d'essai actif pour un abonnement payé,
+    ouverture de Histo Abonnements listant essai et abonnement payant) ; suite complète
+    `npm test -- --run` : **703/703 OK** ; `npm run lint` OK ; `npm run build` OK.
+
+
+### 2026-12-22 17:01:02 — Rappeler systématiquement l'accès gratuit si l'essai n'est pas décompté
+
+**Tâche**
+```
+toujours rappeler "Accès gratuit (période d'essai non décomptée)" si c'est le cas
+```
+
+**Implémentation**
+- `Facturation.tsx` : le rappel « Accès gratuit (période d'essai non décomptée) »
+  s'affiche désormais dès que `paymentConfig.trialEnabled === false`, quel que soit le
+  statut de l'abonnement, dans le résumé Abonnement (`Facturation.abonnement.resume.gratuit.total`)
+  et dans la carte Abonnement (`Facturation.subscription.gratuit.total`) ; la priorité
+  est donnée à ce message sur celui de facturation désactivée.
+- Test ajouté dans `Facturation.test.tsx` (abonnement ACTIVE + `trialEnabled=false`
+  affiche toujours le rappel) ; tests Facturation 12/12 OK, lint/build OK.
