@@ -2826,3 +2826,91 @@ toujours rappeler "Accès gratuit (période d'essai non décomptée)" si c'est l
   est donnée à ce message sur celui de facturation désactivée.
 - Test ajouté dans `Facturation.test.tsx` (abonnement ACTIVE + `trialEnabled=false`
   affiche toujours le rappel) ; tests Facturation 12/12 OK, lint/build OK.
+
+
+
+### 2026-12-23 16:23:32 — Tests d'acceptation : accès lecture seule après expiration & export ZIP
+
+**Tâche**
+```
+implementer des tests unitaires pour verifier ces points :
+
+12. Critères d'acceptation
+
+L'administrateur SOC360 peut activer ou désactiver l'accès après expiration de licence.
+
+L'administrateur peut définir la durée de cet accès en jours.
+
+À l'expiration de la licence, le Responsable Société peut se connecter si le dispositif est activé.
+
+Les Managers peuvent également se connecter en lecture seule.
+
+Les Consultants peuvent également se connecter en lecture seule.
+
+Chaque profil conserve son périmètre habituel de consultation.
+
+Le Responsable Société peut consulter l'ensemble des données de sa société.
+
+Chaque Manager ne peut consulter que les données relevant de son périmètre habituel.
+
+Chaque Consultant ne peut consulter que les données auxquelles il est normalement autorisé à accéder.
+
+Toutes les actions de création, modification et suppression sont bloquées, y compris côté serveur.
+
+Les utilisateurs peuvent consulter les données existantes pendant la période autorisée.
+
+Le Responsable Société peut lancer le téléchargement d'une archive ZIP contenant les données de sa société.
+
+L'archive contient les données et les documents associés prévus dans le périmètre d'export.
+
+Aucune donnée appartenant à une autre société ne peut être exportée.
+
+Les Managers et les Consultants ne peuvent pas télécharger l'archive ZIP complète de la société.
+
+La génération de l'archive et son téléchargement sont historisés.
+
+À la fin de la période configurée, l'accès de tous les profils concernés est automatiquement bloqué.
+
+Si la licence est renouvelée avant la fin de cette période, les droits normaux des utilisateurs sont automatiquement rétablis.
+
+Si l'accès après expiration est désactivé par l'administrateur, aucun des profils concernés ne peut bénéficier de cette période de lecture seule.
+
+13. Résultat attendu
+
+Lorsqu'une licence SOC360 expire, et si l'administrateur a activé cette possibilité, la société dispose d'une période temporaire pendant laquelle :
+
+Le Responsable Société peut se connecter, consulter l'ensemble des données de sa société et télécharger une archive ZIP complète.
+
+Les Managers peuvent se connecter et consulter les données relevant de leur périmètre habituel.
+
+Les Consultants peuvent se connecter et consulter leurs propres données ainsi que les informations auxquelles ils sont normalement autorisés à accéder.
+
+Aucune modification des données n'est possible pendant cette période.
+
+La durée de cet accès est entièrement paramétrable par l'administrateur SOC360. À son terme, les accès sont automatiquement bloqués.
+```
+
+**Implémentation**
+- Nouvelle classe de tests d'acceptation `LicenseAcceptanceTest`
+  (`soc360-back-java/src/test/java/com/soc360/license/LicenseAcceptanceTest.java`) :
+  - `admin_canActivateDeactivateAndSetDuration` : activation/désactivation par l'admin,
+    définition de la durée (rejet 0), mode `READ_ONLY` puis `BLOCKED` ;
+  - `allProfilesConsultReadOnly_respectPerimeter_andWritesBlocked` : connexion des 3
+    profils (Responsable Société, Manager, Consultant) pendant la période, `licenseReadOnly`
+    à `true`, consultation des données de leur société uniquement (isolation), blocage
+    serveur en 403 de POST/PUT/DELETE (clients, société) pour les 3 profils ;
+  - `endOfPeriod_andAdminDeactivation_blockAllProfiles` : désactivation admin => 403 pour
+    tous les profils et refus de login ; fin de période (durée 1 j) => 403 pour tous et
+    désactivation automatique des comptes (`subscriptionDisabled`) ;
+  - `exportZip_responsibleOnly_downloadAndGenerationHistorized` : export ZIP par le
+    Responsable (statut READY, nom `export-societe-<id>-...zip`, téléchargement
+    application/zip), 403 pour Manager/Consultant (liste et téléchargement), historique
+    `EXPORT_REQUESTED` / `EXPORT_COMPLETED` / `EXPORT_DOWNLOADED`.
+- Compléments de tests unitaires existants :
+  - `LicenseAccessServiceTest` : renouvellement de licence => retour en `NORMAL`
+    (`evaluate_renewedLicense_restoresNormalRights`) ;
+  - `LicenseReadOnlyFilterTest` : en mode normal, une requête modificatrice passe
+    (`normal_allowsModifyingRequest`).
+- Les points export (contenu des dossiers, documents, isolation multi-société, aucun
+  document d'une autre société) sont déjà couverts par `CompanyExportIntegrationTest`.
+- Suite complète backend `mvn test` : **1046 tests, 0 échec, 0 erreur**.
