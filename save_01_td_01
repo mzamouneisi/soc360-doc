@@ -1,0 +1,186 @@
+soc-123 Notification des actions du client sur le devis et facture
+
+Notifications du Responsable Société lors des actions des clients sur les devis et les factures
+
+1. Objectif
+
+En tant que Responsable Société, je souhaite être automatiquement notifié lorsqu'un client effectue l'une des actions suivantes :
+
+Valide un devis.
+
+Refuse un devis.
+
+Règle une facture.
+
+L'objectif est de permettre au Responsable Société d'être informé en temps réel de l'évolution commerciale et financière de sa société, et de pouvoir accéder directement au devis ou à la facture concernée depuis la notification.
+
+2. Déclenchement des notifications
+
+SOC360 doit générer automatiquement une notification à destination du Responsable Société lorsqu'un des événements suivants se produit.
+
+2.1. Le client valide un devis
+
+Lorsqu'un client valide un devis :
+
+Une notification est envoyée au Responsable Société de la société concernée.
+
+La notification indique que le client a accepté le devis.
+
+Elle précise le nom du client et la référence du devis.
+
+Elle indique la date et l'heure de validation.
+
+Elle contient un lien permettant d'accéder directement au devis dans SOC360.
+
+Exemple de notification :
+
+« Le client [Nom du client] a validé le devis [Référence du devis]. »
+
+2.2. Le client refuse un devis
+
+Lorsqu'un client refuse un devis :
+
+Une notification est envoyée au Responsable Société.
+
+La notification indique que le client a refusé le devis.
+
+Elle précise le nom du client et la référence du devis.
+
+Elle indique la date et l'heure du refus.
+
+Si le client a renseigné un motif de refus, celui-ci doit être accessible depuis la notification ou depuis le devis.
+
+Elle contient un lien permettant d'accéder directement au devis dans SOC360.
+
+Exemple de notification :
+
+« Le client [Nom du client] a refusé le devis [Référence du devis]. »
+
+2.3. Le client règle une facture
+
+Lorsqu'un paiement de facture est confirmé :
+
+Une notification est envoyée au Responsable Société.
+
+La notification indique que le client a réglé une facture.
+
+Elle précise le nom du client et la référence de la facture.
+
+Elle indique le montant payé.
+
+Elle indique la date du paiement.
+
+Elle contient un lien permettant d'accéder directement à la facture dans SOC360.
+
+Exemple de notification :
+
+« Le client [Nom du client] a réglé la facture [Référence de la facture] pour un montant de [Montant]. »
+
+La notification ne doit être générée qu'après confirmation effective du paiement par le système de paiement ou par le mécanisme de confirmation utilisé par SOC360.
+
+3. Contenu des notifications
+
+Chaque notification doit afficher les informations utiles à la compréhension de l'événement :
+
+Type d'événement : devis validé, devis refusé ou facture payée.
+
+Nom du client.
+
+Référence du devis ou de la facture.
+
+Date et heure de l'événement.
+
+Montant payé pour une facture, le cas échéant.
+
+Motif du refus pour un devis, si disponible.
+
+La notification doit être suffisamment explicite pour permettre au Responsable Société de comprendre l'événement sans devoir ouvrir immédiatement le document.
+
+4. Accès direct au devis ou à la facture
+
+Chaque notification doit être cliquable.
+
+Lorsqu'il clique sur la notification :
+
+SOC360 redirige le Responsable Société vers le devis ou la facture concernée.
+
+Le document correspondant doit s'ouvrir directement dans son espace SOC360.
+
+Le Responsable Société doit pouvoir consulter les informations et l'historique du document selon ses droits habituels.
+
+La redirection doit fonctionner uniquement si le Responsable Société possède toujours les droits d'accès au document.
+
+Si le document n'est plus accessible, SOC360 doit afficher un message explicatif.
+
+5. Gestion des notifications
+
+Les notifications doivent être intégrées au système de notifications existant de SOC360.
+
+Le Responsable Société doit pouvoir :
+
+Consulter les notifications reçues.
+
+Identifier les notifications non lues.
+
+Ouvrir une notification pour accéder au document concerné.
+
+Retrouver les notifications déjà consultées dans son historique.
+
+Lorsqu'une notification est ouverte, elle passe automatiquement au statut « Lue ».
+
+Les notifications doivent être conservées dans l'historique selon les règles de conservation définies par SOC360.
+
+6. Périmètre et règles de gestion
+
+Seul le Responsable Société de la société concernée reçoit ces notifications.
+
+Une notification ne doit jamais être envoyée au Responsable Société d'une autre société.
+
+Les notifications doivent être rattachées à la société concernée (id_soc).
+
+Chaque événement ne doit générer qu'une seule notification, même si le système reçoit plusieurs fois la même confirmation technique.
+
+Pour un paiement partiel, aucune notification « facture payée » ne doit être générée tant que la facture n'est pas considérée comme intégralement réglée.
+
+Pour une facture réglée en plusieurs paiements, une notification est générée lorsque le solde restant dû atteint zéro.
+
+Une validation ou un refus de devis ne doit générer une notification que lorsque la décision du client est effectivement enregistrée dans SOC360.
+
+7. Critères d'acceptation
+
+Lorsqu'un client valide un devis, le Responsable Société concerné reçoit une notification.
+
+Lorsqu'un client refuse un devis, le Responsable Société concerné reçoit une notification.
+
+Lorsqu'un client règle intégralement une facture, le Responsable Société concerné reçoit une notification.
+
+Chaque notification contient le nom du client et la référence du document.
+
+La notification de paiement contient le montant payé et la date du paiement.
+
+La notification de refus permet de consulter le motif du refus lorsqu'il existe.
+
+Chaque notification est cliquable.
+
+Le clic sur une notification ouvre directement le devis ou la facture concernée dans SOC360.
+
+Une notification ouverte passe automatiquement au statut « Lue ».
+
+Les notifications restent accessibles dans l'historique.
+
+Une notification ne peut être envoyée qu'au Responsable Société de la société concernée.
+
+Un même événement ne génère pas plusieurs notifications.
+
+Un paiement partiel ne déclenche pas de notification de facture intégralement payée.
+
+Les règles de cloisonnement des données entre sociétés sont respectées.
+
+8. Résultat attendu
+
+Le Responsable Société est automatiquement informé des événements importants concernant les devis et les factures de sa société.
+
+Il peut identifier immédiatement l'action réalisée par le client et accéder en un clic au devis ou à la facture concernée depuis sa notification.
+
+
+

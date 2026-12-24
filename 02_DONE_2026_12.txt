@@ -2914,3 +2914,95 @@ La durée de cet accès est entièrement paramétrable par l'administrateur SOC3
 - Les points export (contenu des dossiers, documents, isolation multi-société, aucun
   document d'une autre société) sont déjà couverts par `CompanyExportIntegrationTest`.
 - Suite complète backend `mvn test` : **1046 tests, 0 échec, 0 erreur**.
+
+
+
+### 2026-12-24 11:10:58 — Notifications Responsable Société : actions client devis/factures
+
+**Tâche**
+```
+# Notifications des actions clients sur les devis et factures
+
+## Objectif
+Notifier automatiquement le **Responsable Société** lorsqu'un client effectue une action importante sur un devis ou une facture de sa société, en utilisant le système de notifications existant de SOC360.
+
+## 1. Événements déclencheurs
+
+Générer une notification pour les événements suivants :
+
+| Événement | Informations à afficher |
+|---|---|
+| Devis validé par le client | Nom du client, référence du devis, date et heure de validation |
+| Devis refusé par le client | Nom du client, référence du devis, date et heure du refus, motif éventuel |
+| Facture intégralement payée | Nom du client, référence de la facture, montant payé, date du paiement |
+
+**Exemples :**
+- « Le client [Nom] a validé le devis [Référence]. »
+- « Le client [Nom] a refusé le devis [Référence]. Motif : [Motif]. »
+- « Le client [Nom] a réglé la facture [Référence] pour un montant de [Montant]. »
+
+## 2. Fonctionnement des notifications
+
+- Utiliser le système de notifications existant de SOC360.
+- Chaque notification doit être cliquable et rediriger directement vers le devis ou la facture concernée.
+- À l'ouverture, la notification passe automatiquement au statut « Lue ».
+- Les notifications non lues doivent être identifiables.
+- Conserver les notifications consultées dans l'historique.
+- Respecter les droits d'accès habituels lors de l'ouverture du document.
+- Si le document n'est plus accessible, afficher un message explicatif.
+
+## 3. Règles de gestion
+
+- Seul le Responsable Société de la société concernée reçoit la notification.
+- Respecter strictement le cloisonnement des données entre sociétés (`id_soc`).
+- Chaque événement métier ne doit générer qu'une seule notification, même en cas de réception répétée d'un événement technique (idempotence).
+- Un devis ne déclenche une notification que lorsque la validation ou le refus du client est effectivement enregistré dans SOC360.
+- Une facture ne déclenche une notification de paiement qu'après confirmation effective de son règlement intégral.
+- Les paiements partiels ne déclenchent aucune notification de facture payée.
+- En cas de paiements multiples, déclencher une seule notification lorsque le solde restant dû atteint zéro.
+- Le motif de refus doit être conservé et consultable lorsqu'il est renseigné.
+
+## 4. Critères d'acceptation
+
+1. Notification lors de la validation d'un devis.
+2. Notification lors du refus d'un devis.
+3. Notification lors du règlement intégral d'une facture.
+4. Présence des informations nécessaires dans chaque notification.
+5. Accès direct au document concerné depuis la notification.
+6. Passage automatique au statut « Lue » à l'ouverture.
+7. Conservation dans l'historique des notifications.
+8. Respect des droits d'accès et du cloisonnement par société.
+9. Absence de notifications en double pour un même événement.
+10. Absence de notification de paiement lors d'un paiement partiel.
+
+## 5. Consignes d'implémentation
+
+Avant de développer :
+- Analyser l'architecture existante du système de notifications SOC360.
+- Identifier les mécanismes actuels de validation/refus des devis et de confirmation des paiements.
+- Réutiliser au maximum les composants, services, entités et mécanismes existants.
+- Éviter de créer un système de notifications parallèle.
+- Vérifier la gestion de l'idempotence, notamment pour les confirmations de paiement répétées.
+- Vérifier les droits d'accès et le filtrage par société côté backend.
+
+Implémenter les modifications backend et frontend nécessaires, puis ajouter les tests unitaires et fonctionnels couvrant les différents scénarios, notamment les paiements partiels, les paiements multiples et les événements reçus plusieurs fois.
+
+Recommandation : demander à OpenCode de commencer par analyser le système de notifications existant avant toute modification, afin de privilégier la réutilisation de l'architecture SOC360.
+```
+
+**Implémentation**
+- Backend (`BillingService`) :
+  - injection de `NotificationService` (système de notifications existant) ;
+  - notification du/des Responsable(s) Société actif(s) de la société du document (`findBySocIdAndRoleAndActiveTrue`), strictement cloisonnée par `doc.soc.id` ;
+  - devis validé par le client : notification `SUCCESS` « Devis validé par le client » avec nom du client, référence, date/heure, lien `/devis-factures?documentId=<id>` ;
+  - devis refusé par le client : notification `WARNING` « Devis refusé par le client » avec nom, référence, date/heure, motif et lien ;
+  - facture intégralement payée (paiement public `payPublic` ou encaissement `recordPayment`) : notification `SUCCESS` « Facture payée par le client » avec nom du client, référence, montant payé + devise, date et lien ;
+  - aucun notification pour les paiements partiels ; une seule notification lorsque le solde atteint zéro (paiements multiples) ; idempotence assurée par les gardes métier (jeton public à usage unique, retour immédiat si déjà payé, refus d'un paiement sur facture soldée).
+- Frontend :
+  - `Billing.tsx` : ouverture automatique du document depuis `?documentId=<id>` (ou événement `soc360:open-billing-document` émis par la cloche) ; message explicatif `Billing.openDocumentError` si le document n'est plus accessible ;
+  - `NotificationBell.tsx` : clic sur une notification => passage automatique au statut Lu + navigation vers le document ; indicateur visuel des notifications non lues (`NotificationBell.item.<id>.unread`), historique conservé.
+- Tests :
+  - `BillingNotificationTest` : validation devis (détails + idempotence), refus devis (motif + idempotence), facture payée publique (une seule notification), paiements partiels sans notification puis notification unique au solde zéro, paiements multiples, cloisonnement par société ;
+  - `BillingServiceTest` mis à jour (notification lors de la validation) ;
+  - `Billing.test.tsx` (ouverture via `documentId`, erreur document inaccessible) et `NotificationBell.test.tsx` (marquage lu + navigation) ;
+  - suite complète backend `mvn test` : **1052 tests, 0 échec, 0 erreur** ; suite complète frontend `npm test -- --run` : **708/708 OK** ; `npm run lint` OK ; `npm run build` OK.
