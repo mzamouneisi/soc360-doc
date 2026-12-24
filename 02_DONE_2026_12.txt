@@ -3006,3 +3006,46 @@ Recommandation : demander à OpenCode de commencer par analyser le système de n
   - `BillingServiceTest` mis à jour (notification lors de la validation) ;
   - `Billing.test.tsx` (ouverture via `documentId`, erreur document inaccessible) et `NotificationBell.test.tsx` (marquage lu + navigation) ;
   - suite complète backend `mvn test` : **1052 tests, 0 échec, 0 erreur** ; suite complète frontend `npm test -- --run` : **708/708 OK** ; `npm run lint` OK ; `npm run build` OK.
+
+
+
+### 2026-12-24 16:39:14 — soc-126 : durée de validité des devis figée au partage
+
+**Tâche**
+```
+soc-126 : Durée de Validité de devis
+
+En tant que responsable de société , Je crée un devis et l’envoie au client , la configuration de la validité du devis au moment du partage est de 30 jours
+Le client consulte le devis, sa durée de validité est de 30 jours
+Le responsable de société modifie la configuration de la validité du devis à 25 jours
+Le client reconsulte le devis et constate que la durée de validité est de 25 jours
+
+Un devis publié devra être figé , sa date de validité aussi devra être figé
+
+Donc toute nouvelle modification de la durée de validité concernera les nouveaux devis.
+```
+
+**Implémentation**
+- Backend :
+  - migration `V303__billing_quote_validity_frozen.sql` : ajout de
+    `billing_document.quote_validity_days` (référence de la durée de validité du devis) et
+    initialisation des devis déjà envoyés depuis le paramétrage société courant ;
+  - `BillingDocument` : champ `quoteValidityDays` ;
+  - `BillingService` :
+    - `freezeQuoteValidity` appelé lors de l'envoi/partage (`send`) : fige
+      `quoteValidityDays` du devis avec la configuration société au moment du partage ;
+    - `quoteValidityDaysFor` : utilise la durée figée si présente, sinon le paramétrage
+      société (ou 30 j par défaut) ;
+    - `applyPublicExpiry`, `emailFor` (mail client) et `toPublicDto` (page publique)
+      utilisent la durée figée, donc un changement ultérieur de
+      `company.quote_validity_days` n'affecte plus les devis déjà publiés ;
+    - la date d'expiration du lien public (`publicTokenExpiresAt`) est calculée sur
+      `issue_date + quote_validity_days` figés et reste stable ;
+    - les nouveaux devis (et les duplications) partent sans durée figée et prennent la
+      nouvelle configuration lors de leur envoi.
+- Tests :
+  - `BillingServiceTest.quoteValidity_isFrozenAtSend_andLaterSettingOnlyAffectsNewQuotes` :
+    devis envoyé avec 30 jours → changement société à 25 jours → page publique toujours
+    30 jours et même date d'expiration ; nouvel envoi du même devis reste figé à 30 ;
+    nouveau devis envoyé après changement → 25 jours ;
+  - suite complète backend `mvn test` : **1054 tests, 0 échec, 0 erreur**.
